@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/ui/feedback';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { EVENT_STATUS_LABELS, formatDateTime, formatFullName } from '@rca/shared';
+import { EVENT_STATUS_LABELS, formatDateTime } from '@rca/shared';
 import { EVENT_STATUSES, type EventStatus } from '@rca/types';
 import { EventForm } from './event-form';
 
@@ -142,11 +142,9 @@ export function EventDirectory({
             <TableHeader>
               <TableRow>
                 <TableHead>Title</TableHead>
-                <TableHead>Starts</TableHead>
-                <TableHead>Ends</TableHead>
+                <TableHead>Date</TableHead>
                 <TableHead>Location</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Created by</TableHead>
                 {canManage && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
@@ -164,17 +162,9 @@ export function EventDirectory({
                   <TableCell className="whitespace-nowrap text-muted-foreground">
                     {formatDateTime(event.start_date)}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">
-                    {formatDateTime(event.end_date)}
-                  </TableCell>
                   <TableCell className="text-muted-foreground">{event.location ?? '—'}</TableCell>
                   <TableCell>
                     <EventStatusBadge status={event.status} />
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {event.creator
-                      ? formatFullName(event.creator.first_name, event.creator.last_name)
-                      : '—'}
                   </TableCell>
                   {canManage && (
                     <TableCell className="text-right">

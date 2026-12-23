@@ -1,0 +1,10 @@
+npm notice run rca@0.1.0 typecheck
+npm notice run npm run typecheck --workspaces --if-present
+npm notice run @rca/mobile@0.1.0 typecheck
+npm notice run tsc --noEmit
+npm notice run @rca/web@0.1.0 typecheck
+npm notice run @rca/config@0.1.0 typecheck
+npm notice run @rca/design-tokens@0.1.0 typecheck
+npm notice run @rca/shared@0.1.0 typecheck
+npm notice run @rca/types@0.1.0 typecheck
+npm notice run @rca/validation@0.1.0 typecheck

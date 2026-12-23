@@ -1,6 +1,6 @@
 'use client';
 
-import { Plus } from 'lucide-react';
+import { Eye, Pencil, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useState, useTransition } from 'react';
@@ -18,7 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { formatDate, formatRelativeTime, isOverdue } from '@rca/shared';
+import { formatDate, formatFullName, isOverdue } from '@rca/shared';
 import type { TaskPriority, TaskStatus } from '@rca/types';
 import { TaskFilters } from './task-filters';
 import { TaskForm } from './task-form';
@@ -53,6 +53,9 @@ export function TaskDirectory({
   status,
   priority,
   overdue,
+  departmentId,
+  from,
+  to,
   canCreate,
   departments,
   assignees,
@@ -66,6 +69,9 @@ export function TaskDirectory({
   status?: string;
   priority?: string;
   overdue: boolean;
+  departmentId?: string;
+  from?: string;
+  to?: string;
   canCreate: boolean;
   departments: { id: string; name: string }[];
   assignees: { id: string; first_name: string; last_name: string; position: string | null }[];
@@ -86,7 +92,7 @@ export function TaskDirectory({
       // Only list-affecting changes earn the skeleton; dialog deep links
       // re-render the very same data.
       setPendingList(
-        ['q', 'page', 'status', 'priority', 'overdue'].some((key) => key in updates),
+        ['q', 'page', 'status', 'priority', 'overdue', 'departmentId', 'from', 'to'].some((key) => key in updates),
       );
       startTransition(() => {
         router.push(`/tasks?${next.toString()}`);
@@ -109,7 +115,15 @@ export function TaskDirectory({
         />
 
         <div className="flex flex-wrap items-center gap-2">
-          <TaskFilters status={status} priority={priority} overdue={overdue} />
+          <TaskFilters
+            status={status}
+            priority={priority}
+            overdue={overdue}
+            departments={departments}
+            departmentId={departmentId}
+            from={from}
+            to={to}
+          />
           {canCreate && (
             <Button size="sm" onClick={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" aria-hidden />
@@ -125,26 +139,27 @@ export function TaskDirectory({
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Reference</TableHead>
-              <TableHead>Title</TableHead>
-              <TableHead>Assignees</TableHead>
+              <TableHead className="w-10">#</TableHead>
+              <TableHead>Task Title</TableHead>
+              <TableHead>Department</TableHead>
               <TableHead>Priority</TableHead>
+              <TableHead>Due Date</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Due</TableHead>
-              <TableHead>Created</TableHead>
+              <TableHead>Assigned To</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {tasks.map((task) => {
+            {tasks.map((task, index) => {
               const overdueMarker = isOverdue(task.status, task.due_date);
               const assigneeNames = task.assignees
                 .map((row) =>
-                  row.profile ? `${row.profile.first_name} ${row.profile.last_name}` : '',
+                  row.profile ? formatFullName(row.profile.first_name, row.profile.last_name) : '',
                 )
                 .filter(Boolean);
               return (
                 <TableRow key={task.id}>
-                  <TableCell className="font-mono text-xs">{task.reference}</TableCell>
+                  <TableCell className="text-muted-foreground">{(page - 1) * pageSize + index + 1}</TableCell>
                   <TableCell>
                     <Link
                       href={`/tasks/${task.id}`}
@@ -152,20 +167,11 @@ export function TaskDirectory({
                     >
                       {task.title}
                     </Link>
-                    {task.department && (
-                      <span className="block text-xs text-muted-foreground">
-                        {task.department.name}
-                      </span>
-                    )}
+                    <span className="block font-mono text-xs text-muted-foreground">{task.reference}</span>
                   </TableCell>
-                  <TableCell className="max-w-[12rem] truncate text-muted-foreground">
-                    {assigneeNames.length > 0 ? assigneeNames.join(', ') : '—'}
-                  </TableCell>
+                  <TableCell className="text-muted-foreground">{task.department?.name ?? '—'}</TableCell>
                   <TableCell>
                     <TaskPriorityBadge priority={task.priority} />
-                  </TableCell>
-                  <TableCell>
-                    <TaskStatusBadge status={task.status} />
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
                     <span className="flex items-center gap-1.5">
@@ -179,8 +185,35 @@ export function TaskDirectory({
                       <OverdueBadge overdue={overdueMarker} />
                     </span>
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">
-                    {formatRelativeTime(task.created_at)}
+                  <TableCell>
+                    <TaskStatusBadge status={task.status} />
+                  </TableCell>
+                  <TableCell className="max-w-[12rem] truncate text-muted-foreground">
+                    {assigneeNames.length > 0
+                      ? assigneeNames.length > 1
+                        ? `${assigneeNames[0]} +${assigneeNames.length - 1} more`
+                        : assigneeNames[0]
+                      : '—'}
+                  </TableCell>
+                  <TableCell>
+                    <span className="flex justify-end gap-1.5">
+                      <Link
+                        href={`/tasks/${task.id}`}
+                        aria-label={`View ${task.title}`}
+                        title="View task"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-background hover:bg-muted"
+                      >
+                        <Eye className="h-4 w-4" aria-hidden />
+                      </Link>
+                      <Link
+                        href={`/tasks/${task.id}`}
+                        aria-label={`Edit ${task.title}`}
+                        title="Edit task"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-background hover:bg-muted"
+                      >
+                        <Pencil className="h-4 w-4" aria-hidden />
+                      </Link>
+                    </span>
                   </TableCell>
                 </TableRow>
               );

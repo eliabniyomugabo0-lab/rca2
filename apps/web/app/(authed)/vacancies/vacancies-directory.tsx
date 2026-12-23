@@ -30,6 +30,15 @@ const humanize = (value: string) =>
 const statusVariant = (status: VacancyStatus): 'success' | 'secondary' | 'outline' | 'danger' =>
   status === 'open' ? 'success' : status === 'filled' ? 'secondary' : status === 'closed' ? 'outline' : 'danger';
 
+const TYPE_CHIP: Record<Vacancy['employment_type'], string> = {
+  full_time: 'bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-300',
+  part_time: 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300',
+  contract: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300',
+  seasonal: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300',
+  intern: 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300',
+  volunteer: 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-300',
+};
+
 export function VacanciesDirectory({
   vacancies,
   departments = [],
@@ -115,18 +124,20 @@ export function VacanciesDirectory({
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Position</TableHead>
+              <TableHead className="w-10">#</TableHead>
+              <TableHead>Position Title</TableHead>
               <TableHead>Department</TableHead>
               <TableHead>Type</TableHead>
-              <TableHead>Openings</TableHead>
-              <TableHead>Closing</TableHead>
+              <TableHead>Posted On</TableHead>
+              <TableHead>Deadline</TableHead>
               <TableHead>Status</TableHead>
               {canManage && <TableHead className="text-right">Actions</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {vacancies.map((vacancy) => (
+            {vacancies.map((vacancy, index) => (
               <TableRow key={vacancy.id}>
+                <TableCell className="text-muted-foreground">{index + 1}</TableCell>
                 <TableCell>
                   <span className="block font-medium">{vacancy.title}</span>
                   {vacancy.qualifications && (
@@ -138,9 +149,15 @@ export function VacanciesDirectory({
                 <TableCell className="text-muted-foreground">
                   {vacancy.department?.name ?? '—'}
                 </TableCell>
-                <TableCell>{humanize(vacancy.employment_type)}</TableCell>
-                <TableCell className="tabular-nums">{vacancy.positions_count}</TableCell>
-                <TableCell className="text-muted-foreground">
+                <TableCell>
+                  <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${TYPE_CHIP[vacancy.employment_type]}`}>
+                    {humanize(vacancy.employment_type)}
+                  </span>
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-muted-foreground">
+                  {formatDate(vacancy.posted_date)}
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-muted-foreground">
                   {vacancy.closing_date ? formatDate(vacancy.closing_date) : 'Open until filled'}
                 </TableCell>
                 <TableCell>

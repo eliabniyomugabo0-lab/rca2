@@ -21,10 +21,11 @@ const nextConfig: NextConfig = {
     ],
   },
 
-  // Never allow server-only secrets to leak into the client bundle.
-  env: {
-    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
-  },
+  // NOTE: no `env` block here. Next.js inlines `env` config values into the
+  // JavaScript bundle sent to the browser, and SUPABASE_SERVICE_ROLE_KEY is a
+  // server-only secret. Server code reads it from .env.local at runtime
+  // (lib/supabase/admin.ts is its only consumer) — it must never be listed
+  // here or prefixed with NEXT_PUBLIC_.
 };
 
 export default nextConfig;

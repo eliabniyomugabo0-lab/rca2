@@ -18,6 +18,7 @@ import type { Profile } from '@rca/types';
 export function AppShell({
   profile,
   unreadCount,
+  totalNotificationCount,
   taskCount,
   docPendingCount,
   permissions,
@@ -25,6 +26,7 @@ export function AppShell({
 }: {
   profile: Profile;
   unreadCount: number;
+  totalNotificationCount?: number;
   taskCount?: number;
   docPendingCount?: number;
   permissions: PermissionCode[];
@@ -58,7 +60,7 @@ export function AppShell({
         )}
         aria-hidden={collapsed || undefined}
       >
-        <SidebarNav profile={profile} permissions={permissions} unreadCount={unreadCount} taskCount={taskCount} docPendingCount={docPendingCount} />
+        <SidebarNav profile={profile} permissions={permissions} unreadCount={unreadCount} totalNotificationCount={totalNotificationCount} taskCount={taskCount} docPendingCount={docPendingCount} />
       </aside>
 
       {/* Mobile drawer */}
@@ -78,7 +80,7 @@ export function AppShell({
             >
               <X className="h-5 w-5" />
             </button>
-            <SidebarNav profile={profile} permissions={permissions} onNavigate={() => setDrawerOpen(false)} unreadCount={unreadCount} taskCount={taskCount} docPendingCount={docPendingCount} />
+            <SidebarNav profile={profile} permissions={permissions} onNavigate={() => setDrawerOpen(false)} unreadCount={unreadCount} totalNotificationCount={totalNotificationCount} taskCount={taskCount} docPendingCount={docPendingCount} />
           </div>
         </div>
       )}

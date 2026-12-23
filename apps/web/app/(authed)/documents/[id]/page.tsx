@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { hasPermission, requireUser } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { createAdminClient, hasServiceRoleKey } from '@/lib/supabase/admin';
 import { formatDate, isStepUnlocked } from '@rca/shared';
 import type {
   DocumentApproval,
@@ -73,7 +73,7 @@ export default async function DocumentDetailPage({
 
   // Issue authority: configurators, or a category 'issue' grant holder.
   let canIssue = canConfigure && doc.status === 'fully_signed';
-  if (!canIssue && doc.status === 'fully_signed') {
+  if (!canIssue && doc.status === 'fully_signed' && hasServiceRoleKey()) {
     const admin = createAdminClient();
     const { data: grants } = await admin
       .from('signing_authority_grants')

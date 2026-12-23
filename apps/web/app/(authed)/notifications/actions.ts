@@ -59,6 +59,7 @@ export async function markReadAction(ids: string[]): Promise<void> {
     }
 
     revalidatePath('/notifications');
+    revalidatePath('/communication');
   } catch (error) {
     console.error('markReadAction failed:', error);
   }
@@ -83,6 +84,7 @@ export async function markUnreadAction(ids: string[]): Promise<void> {
       return;
     }
     revalidatePath('/notifications');
+    revalidatePath('/communication');
   } catch (error) {
     console.error('markUnreadAction failed:', error);
   }
@@ -106,6 +108,7 @@ export async function markAllReadAction(): Promise<void> {
     }
 
     revalidatePath('/notifications');
+    revalidatePath('/communication');
   } catch (error) {
     console.error('markAllReadAction failed:', error);
   }
@@ -175,6 +178,7 @@ export async function deleteNotificationAction(notificationId: string): Promise<
     }
 
     revalidatePath('/notifications');
+    revalidatePath('/communication');
   } catch (error) {
     console.error('deleteNotificationAction failed:', error);
   }

@@ -18,7 +18,7 @@ import { getVerifiedClaims } from '@/lib/supabase/claims';
  * Fine-grained authorisation is NOT done here — RLS and route handlers own it.
  */
 
-const PROTECTED_PREFIXES = ['/dashboard', '/staff', '/departments', '/tasks', '/inventory', '/facilities', '/maintenance', '/events', '/reports', '/notifications', '/announcements', '/settings'];
+const PROTECTED_PREFIXES = ['/dashboard', '/staff', '/departments', '/tasks', '/inventory', '/facilities', '/maintenance', '/events', '/reports', '/notifications', '/announcements', '/communication', '/settings'];
 const AUTH_PAGES = ['/login', '/forgot-password', '/reset-password'];
 
 export async function proxy(request: NextRequest) {

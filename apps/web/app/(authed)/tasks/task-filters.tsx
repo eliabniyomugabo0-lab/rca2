@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Select } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '@rca/shared';
 import { TASK_PRIORITIES, TASK_STATUSES } from '@rca/types';
 
@@ -17,12 +17,20 @@ export function TaskFilters({
   status,
   priority,
   overdue,
+  departments,
+  departmentId,
+  from,
+  to,
 }: {
   /** Raw `?status=` value (comma separated). */
   status?: string;
   /** Raw `?priority=` value. */
   priority?: string;
   overdue: boolean;
+  departments: { id: string; name: string }[];
+  departmentId?: string;
+  from?: string;
+  to?: string;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -41,10 +49,23 @@ export function TaskFilters({
 
   // The select shows a single status; the URL keeps csv support for deep links.
   const currentStatus = status?.split(',')[0] ?? '';
-  const hasFilters = Boolean(currentStatus || priority || overdue);
+  const hasFilters = Boolean(currentStatus || priority || overdue || departmentId || from || to);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
+      <Select
+        aria-label="Filter by department"
+        className="w-auto min-w-[10rem]"
+        value={departmentId ?? ''}
+        onChange={(event) => navigate({ departmentId: event.target.value || null, page: null })}
+      >
+        <option value="">All Departments</option>
+        {departments.map((dept) => (
+          <option key={dept.id} value={dept.id}>
+            {dept.name}
+          </option>
+        ))}
+      </Select>
       <Select
         aria-label="Filter by status"
         className="w-auto min-w-[10rem]"
@@ -82,11 +103,42 @@ export function TaskFilters({
         <Badge variant={overdue ? 'danger' : 'outline'}>Overdue</Badge>
       </button>
 
+      <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        From
+        <Input
+          type="date"
+          aria-label="Tasks created from date"
+          className="w-36"
+          defaultValue={from ?? ''}
+          onChange={(event) => navigate({ from: event.target.value || null, page: null })}
+        />
+      </label>
+      <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        To
+        <Input
+          type="date"
+          aria-label="Tasks created to date"
+          className="w-36"
+          defaultValue={to ?? ''}
+          onChange={(event) => navigate({ to: event.target.value || null, page: null })}
+        />
+      </label>
+
       {hasFilters && (
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => navigate({ status: null, priority: null, overdue: null, page: null })}
+          onClick={() =>
+            navigate({
+              status: null,
+              priority: null,
+              overdue: null,
+              departmentId: null,
+              from: null,
+              to: null,
+              page: null,
+            })
+          }
         >
           <X className="h-4 w-4" aria-hidden />
           Clear

@@ -44,6 +44,14 @@ body {
   .table-scroll {
     @apply w-full overflow-x-auto;
   }
+
+  /* Grid items must be allowed to shrink below their content size;
+     otherwise wide content (charts, matrices, long tables) blows out
+     implicit grid tracks and causes page-level horizontal scrolling
+     on small screens. Utility-layer min-w-* classes still win. */
+  .grid > * {
+    min-width: 0;
+  }
 }
 
 /* Respect the user's motion preference (accessibility). */

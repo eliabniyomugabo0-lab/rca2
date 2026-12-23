@@ -1,0 +1,22 @@
+npm notice run rca@0.1.0 test:packages
+npm notice run npm run test --workspace @rca/shared && npm run test --workspace @rca/validation
+npm notice run @rca/shared@0.1.0 test
+npm notice run jest
+ts-jest[config] (WARN) 
+    The "ts-jest" config option "isolatedModules" is deprecated and will be removed in v30.0.0. Please use "isolatedModules: true" in C:/Users/ngabo/Videos/capcut/Rwanda-Cricket-Association/packages/shared/tsconfig.json instead, see https://www.typescriptlang.org/tsconfig/#isolatedModules
+  
+Test Suites: 1 passed, 1 total
+Tests:       26 passed, 26 total
+Snapshots:   0 total
+Time:        1.384 s
+Ran all test suites.
+npm notice run @rca/validation@0.1.0 test
+npm notice run jest
+ts-jest[config] (WARN) 
+    The "ts-jest" config option "isolatedModules" is deprecated and will be removed in v30.0.0. Please use "isolatedModules: true" in C:/Users/ngabo/Videos/capcut/Rwanda-Cricket-Association/packages/validation/tsconfig.json instead, see https://www.typescriptlang.org/tsconfig/#isolatedModules
+  
+Test Suites: 1 passed, 1 total
+Tests:       24 passed, 24 total
+Snapshots:   0 total
+Time:        1.6 s
+Ran all test suites.

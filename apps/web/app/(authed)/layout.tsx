@@ -33,13 +33,17 @@ export default async function AuthedLayout({ children }: { children: ReactNode }
   if (sessionUser.profile.status !== 'active') redirect('/login?reason=account_inactive');
 
   const supabase = await createClient();
-  const [{ count }, { count: taskCount }, { data: pendingSteps }, { data: headedDepts }] =
+  const [{ count }, { count: totalNotificationCount }, { count: taskCount }, { data: pendingSteps }, { data: headedDepts }] =
     await Promise.all([
       supabase
         .from('notifications')
         .select('id', { count: 'exact', head: true })
         .eq('user_id', sessionUser.id)
         .is('read_at', null),
+      supabase
+        .from('notifications')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', sessionUser.id),
       supabase
         .from('task_assignments')
         .select('tasks!inner(id)', { count: 'exact', head: true })
@@ -69,6 +73,7 @@ export default async function AuthedLayout({ children }: { children: ReactNode }
       profile={sessionUser.profile}
       permissions={sessionUser.profile.effective_permissions}
       unreadCount={count ?? 0}
+      totalNotificationCount={totalNotificationCount ?? 0}
       taskCount={taskCount ?? 0}
       docPendingCount={docPendingCount}
     >

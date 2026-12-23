@@ -14,6 +14,7 @@ import {
   ListChecks,
   LogOut,
   Megaphone,
+  MessageCircle,
   MessagesSquare,
   Package,
   ScrollText,
@@ -67,6 +68,7 @@ const NAVIGATION: NavEntry[] = [
   { label: 'Events & Scheduling', href: '/events', icon: CalendarDays, permission: 'event.view' },
   { label: 'Notifications', href: '/notifications', icon: Bell },
   { label: 'Announcements', href: '/announcements', icon: Megaphone, permission: 'event.view' },
+  { label: 'Communication Center', href: '/communication', icon: MessageCircle },
   { label: 'RCA Connect', href: '/connect', icon: MessagesSquare },
   { label: 'Reports & Analytics', href: '/reports', icon: BarChart3, permission: 'report.view' },
   { label: 'Settings & Permissions', href: '/settings', icon: Settings },
@@ -79,6 +81,7 @@ function NavSection({
   permissions,
   pathname,
   unreadCount,
+  totalNotificationCount,
   taskCount,
   docPendingCount,
 }: {
@@ -87,6 +90,7 @@ function NavSection({
   permissions: PermissionCode[];
   pathname: string;
   unreadCount?: number;
+  totalNotificationCount?: number;
   taskCount?: number;
   docPendingCount?: number;
 }) {
@@ -137,6 +141,10 @@ function NavSection({
               <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-bold text-white">
                 {docPendingCount > 9 ? '9+' : docPendingCount}
               </span>
+            ) : entry.href === '/communication' && totalNotificationCount ? (
+              <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-bold text-white">
+                {totalNotificationCount > 99 ? '99+' : totalNotificationCount}
+              </span>
             ) : null}
           </Link>
         );
@@ -151,6 +159,7 @@ export function SidebarNav({
   permissions,
   onNavigate,
   unreadCount,
+  totalNotificationCount,
   taskCount,
   docPendingCount,
 }: {
@@ -158,6 +167,7 @@ export function SidebarNav({
   permissions: PermissionCode[];
   onNavigate?: () => void;
   unreadCount?: number;
+  totalNotificationCount?: number;
   taskCount?: number;
   docPendingCount?: number;
 }) {
@@ -183,7 +193,7 @@ export function SidebarNav({
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 pb-4" onClick={onNavigate}>
-        <NavSection entries={NAVIGATION} permissions={permissions} pathname={pathname} unreadCount={unreadCount} taskCount={taskCount} docPendingCount={docPendingCount} />
+        <NavSection entries={NAVIGATION} permissions={permissions} pathname={pathname} unreadCount={unreadCount} totalNotificationCount={totalNotificationCount} taskCount={taskCount} docPendingCount={docPendingCount} />
       </div>
 
       <div className="border-t border-primary-800 px-4 py-4">

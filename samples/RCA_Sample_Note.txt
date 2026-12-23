@@ -1,0 +1,9 @@
+Rwanda Cricket Association
+Sample document for upload testing
+-----------------------------------
+This plain-text file can be used to test:
+  - task attachments
+  - staff document uploads
+  - document creation uploads
+
+Replace its contents with your own text before real use.

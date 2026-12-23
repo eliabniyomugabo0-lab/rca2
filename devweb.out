@@ -1,0 +1,8 @@
+npm notice run rca@0.1.0 dev:web
+npm notice run npm run dev --workspace @rca/web --port 3101
+npm warn "3101" is being parsed as a normal command line argument.
+npm error code EUNKNOWNCONFIG
+npm error Unknown cli flag:
+npm error   - --port
+npm error Run `npm help config` for supported options.
+npm error A complete log of this run can be found in: C:\Users\ngabo\AppData\Local\npm-cache\_logs\2026-12-22T16_51_50_254Z-debug-0.log
