@@ -18,7 +18,7 @@ import { ButtonLink } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/feedback';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { hasPermission, requireUser } from '@/lib/auth';
+import { hasPermission, requirePagePermission } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import {
   ANNOUNCEMENT_AUDIENCE_LABELS,
@@ -78,7 +78,7 @@ export default async function AnnouncementsPage({
 }: {
   searchParams: Promise<{ page?: string; new?: string; audience?: string; q?: string }>;
 }) {
-  const user = await requireUser();
+  const user = await requirePagePermission('event.view');
   const params = await searchParams;
 
   const canView = hasPermission(user.profile, 'event.view');

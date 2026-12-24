@@ -5,10 +5,10 @@ import './globals.css';
 
 /**
  * Applies the saved theme before first paint (no flash). Reads the same
- * `rca-theme` localStorage key as <ThemeProvider>; `system` (or no saved
- * choice) follows the OS colour scheme. See components/theme-provider.tsx.
+ * `rca-theme` localStorage key as <ThemeProvider>. A saved `system` choice
+ * follows the OS colour scheme; no saved choice defaults to light.
  */
-const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("rca-theme");var d=t==="dark"||((!t||t==="system")&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);}catch(e){}})();`;
+const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("rca-theme");var d=t==="dark"||(t==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);}catch(e){}})();`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000'),

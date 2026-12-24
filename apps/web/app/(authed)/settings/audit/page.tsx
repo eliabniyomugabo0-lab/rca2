@@ -9,7 +9,7 @@ import { EmptyState } from '@/components/ui/feedback';
 import { Input, Select } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { hasPermission, requireUser } from '@/lib/auth';
+import { requirePagePermission } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import {
   AUDIT_ACTION_LABELS,
@@ -67,23 +67,8 @@ export default async function AuditLogPage({
 }: {
   searchParams: Promise<{ page?: string; action?: string; from?: string; to?: string }>;
 }) {
-  const user = await requireUser();
+  await requirePagePermission('audit.view');
   const params = await searchParams;
-
-  if (!hasPermission(user.profile, 'audit.view')) {
-    return (
-      <div className="space-y-6">
-        <PageHeader
-          title="Audit log"
-          breadcrumb={[{ label: 'Settings', href: '/settings' }]}
-        />
-        <EmptyState
-          title="You do not have access to the audit log"
-          description="Contact an administrator if you believe this is incorrect."
-        />
-      </div>
-    );
-  }
 
   const page = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1);
   const action = AUDIT_ACTIONS.find((value) => value === params.action);

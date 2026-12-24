@@ -47,7 +47,7 @@ function storedMode(): ThemeMode {
   } catch {
     /* localStorage unavailable — fall through to the default. */
   }
-  return 'system';
+  return 'light';
 }
 
 function applyMode(mode: ThemeMode): ResolvedTheme {
@@ -59,7 +59,7 @@ function applyMode(mode: ThemeMode): ResolvedTheme {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   // Keep the server and first client render identical. The inline script in
   // the root layout has already applied the stored theme before first paint.
-  const [mode, setModeState] = useState<ThemeMode>('system');
+  const [mode, setModeState] = useState<ThemeMode>('light');
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>('light');
   const [hydrated, setHydrated] = useState(false);
 

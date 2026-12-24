@@ -18,7 +18,7 @@ import { Badge } from '@/components/ui/badge';
 import { ButtonLink } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/feedback';
-import { hasPermission, requireUser } from '@/lib/auth';
+import { hasPermission, requirePagePermission } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { EVENT_STATUS_LABELS, formatDateTime } from '@rca/shared';
 import { EVENT_STATUSES, type EventStatus } from '@rca/types';
@@ -111,7 +111,7 @@ export default async function EventsPage({
     scope?: string;
   }>;
 }) {
-  const user = await requireUser();
+  const user = await requirePagePermission('event.view');
   const params = await searchParams;
 
   const canView = hasPermission(user.profile, 'event.view');

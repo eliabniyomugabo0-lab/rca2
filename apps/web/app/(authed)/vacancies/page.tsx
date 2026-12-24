@@ -17,7 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { ButtonLink } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/feedback';
-import { hasPermission, requireUser } from '@/lib/auth';
+import { hasPermission, requirePagePermission } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { formatDate } from '@rca/shared';
 import { uuidSchema } from '@rca/validation';
@@ -42,7 +42,7 @@ export default async function VacanciesPage({
 }: {
   searchParams: Promise<{ status?: string; q?: string; departmentId?: string; new?: string }>;
 }) {
-  const user = await requireUser();
+  const user = await requirePagePermission('department.view');
   const params = await searchParams;
 
   const canView = hasPermission(user.profile, 'department.view');

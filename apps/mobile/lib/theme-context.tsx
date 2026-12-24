@@ -17,6 +17,7 @@ import type { MD3Theme } from 'react-native-paper';
  * Modes: `light`, `dark` ("Jarvis darkness" — see `rcaDarkColors` in
  * theme.ts), and `system` (follows the device setting via useColorScheme).
  * The choice persists on-device in AsyncStorage under `rca-theme-mode`;
+ * a fresh install defaults to light.
  * screens read `colors`/`paperTheme` from here instead of importing the
  * static light palette, and build their StyleSheets from `colors` via a
  * `createStyles(colors)` factory so they repaint on a theme switch.
@@ -36,7 +37,7 @@ const RcaThemeContext = createContext<RcaThemeContextValue | undefined>(undefine
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const systemScheme = useColorScheme();
-  const [mode, setModeState] = useState<ThemeMode>('system');
+  const [mode, setModeState] = useState<ThemeMode>('light');
 
   useEffect(() => {
     let mounted = true;
@@ -48,7 +49,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         }
       })
       .catch(() => {
-        /* storage unavailable — keep the system default. */
+        /* storage unavailable — keep the light default. */
       });
     return () => {
       mounted = false;
