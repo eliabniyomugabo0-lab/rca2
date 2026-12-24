@@ -13,7 +13,7 @@ any file dialog.
 | `RCA_Sample_Inventory.csv` | CSV | Spreadsheet import contents check (open in Excel/Sheets) |
 | `RCA_Sample_Note.txt` | Plain text | Task attachments; staff document uploads |
 | `RCA_Sample_Signature.png` | PNG 800×240 | Settings → Signatures (signature enrolment — PNG only) |
-| `RCA_Sample_Photo.jpg` | JPEG photo | Staff profile avatar (copy of the landing stadium photo) |
+| `RCA_Sample_Photo.jpg` | JPEG photo | Staff profile avatar; inventory item photo (copy of the landing stadium photo) |
 
 ## Accepted upload constraints (from `@rca/config`)
 

@@ -9,6 +9,7 @@ import type { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/label';
 import { Input, Select, Textarea } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { ROLE_LABELS } from '@rca/shared';
 import {
   EMPLOYMENT_TYPES,
@@ -403,9 +404,8 @@ export function StaffForm({
           hint="Set this member's sign-in password (at least 10 characters, with a letter and a number) and share it securely. They can change it later in Settings → Security."
           required
         >
-          <Input
+          <PasswordInput
             id="password"
-            type="password"
             autoComplete="new-password"
             invalid={!!createForm.formState.errors.password}
             {...createForm.register('password')}

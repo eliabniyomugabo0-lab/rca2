@@ -57,6 +57,13 @@ const LOGIN_HERO_IMAGES = [
   '/images/login-team.jpg',
   '/images/team-women.jpg',
   '/images/hero-stadium.jpg',
+  '/images/landing-stadium.jpg',
+  '/images/celebration.jpg',
+  '/images/flag-officials.jpg',
+  '/images/slider-batsman.jpg',
+  '/images/slider-coaching.jpg',
+  '/images/promo-pavilion.jpg',
+  '/images/news-training.jpg',
 ];
 
 type RoleTabId = (typeof ROLE_TABS)[number]['id'];

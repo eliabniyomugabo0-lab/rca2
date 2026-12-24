@@ -63,6 +63,8 @@ export const createItemSchema = z
     condition: inventoryConditionEnum.default('good'),
     location: z.string().trim().max(120).optional().or(z.literal('')),
     notes: optionalTextSchema,
+    /** Storage path in the `inventory-images` bucket (set by the form after upload). */
+    imagePath: z.string().trim().max(300).optional().or(z.literal('')),
     // NOTE: low stock (quantity <= minimumStock) is an alert, not an error,
     // so no refinement is applied here.
   });
@@ -83,6 +85,8 @@ export const updateItemSchema = z.object({
   condition: inventoryConditionEnum.optional(),
   location: z.string().trim().max(120).optional().or(z.literal('')),
   notes: optionalTextSchema.optional(),
+  /** Storage path in the `inventory-images` bucket; '' clears the photo. */
+  imagePath: z.string().trim().max(300).optional().or(z.literal('')),
   isActive: z.boolean().optional(),
 });
 export type UpdateItemInput = z.infer<typeof updateItemSchema>;

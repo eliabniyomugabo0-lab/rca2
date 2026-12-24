@@ -1,9 +1,10 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ImagePlus, Package } from 'lucide-react';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import type { z } from 'zod';
 import { Button } from '@/components/ui/button';
@@ -17,6 +18,8 @@ import {
   type CreateItemInput,
   type UpdateItemInput,
 } from '@rca/validation';
+import { createClient } from '@/lib/supabase/client';
+import { INVENTORY_IMAGE_BUCKET, inventoryImageUrl } from '@/lib/inventory-image';
 import { createItemAction, updateItemAction, type ActionResult } from './actions';
 
 export interface CategoryOption {
@@ -50,6 +53,53 @@ export function InventoryForm({
   const [serverDetails, setServerDetails] = useState<Record<string, string[]> | undefined>(
     undefined,
   );
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(() =>
+    item?.image_path ? inventoryImageUrl(item.image_path) : null,
+  );
+  const [removeImage, setRemoveImage] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const pickImage = (file: File | null) => {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setServerError('Item photo must be a JPEG, PNG or WebP image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setServerError('Item photo must be 5 MB or smaller.');
+      return;
+    }
+    setServerError(null);
+    setImageFile(file);
+    setImagePreview(URL.createObjectURL(file));
+    setRemoveImage(false);
+  };
+
+  const clearImage = () => {
+    setImageFile(null);
+    setImagePreview(null);
+    setRemoveImage(true);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const uploadImageIfNeeded = async (): Promise<string | undefined> => {
+    if (!imageFile) return undefined;
+    const ext = imageFile.type === 'image/png' ? 'png' : imageFile.type === 'image/webp' ? 'webp' : 'jpg';
+    const path = `items/${crypto.randomUUID()}.${ext}`;
+    const supabase = createClient();
+    const { error } = await supabase.storage
+      .from(INVENTORY_IMAGE_BUCKET)
+      .upload(path, imageFile, { contentType: imageFile.type });
+    if (error) {
+      throw new Error(
+        /bucket/i.test(error.message)
+          ? 'Photo storage is not set up yet (migration 00012 pending). Apply the pending migrations, then try again.'
+          : error.message,
+      );
+    }
+    return path;
+  };
 
   const isEdit = mode === 'edit' && item;
 
@@ -103,12 +153,27 @@ export function InventoryForm({
   };
 
   const onCreateSubmit = async (values: CreateItemInput) => {
-    handleResult(await createItemAction(values));
+    try {
+      const uploadedPath = await uploadImageIfNeeded();
+      handleResult(await createItemAction({ ...values, imagePath: uploadedPath ?? '' }));
+    } catch (error) {
+      setServerError(error instanceof Error ? error.message : 'Photo upload failed.');
+    }
   };
 
   const onEditSubmit = async (values: UpdateItemInput) => {
     if (!item) return;
-    handleResult(await updateItemAction(item.id, values));
+    try {
+      const uploadedPath = await uploadImageIfNeeded();
+      handleResult(
+        await updateItemAction(item.id, {
+          ...values,
+          imagePath: uploadedPath ?? (removeImage ? '' : undefined),
+        }),
+      );
+    } catch (error) {
+      setServerError(error instanceof Error ? error.message : 'Photo upload failed.');
+    }
   };
 
   const errorBanner = serverError && (
@@ -143,6 +208,43 @@ export function InventoryForm({
       </Field>
     );
   };
+
+  const imagePicker = (
+    <Field
+      id="itemImage"
+      label="Item photo (optional)"
+      hint="JPEG, PNG or WebP up to 5 MB — helps staff recognise the item at a glance"
+    >
+      <div className="flex items-center gap-3">
+        <span className="relative flex h-20 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted">
+          {imagePreview ? (
+            <Image src={imagePreview} alt="Item photo preview" fill sizes="112px" className="object-cover" />
+          ) : (
+            <Package className="h-7 w-7 text-muted-foreground" aria-hidden />
+          )}
+        </span>
+        <span className="flex flex-col items-start gap-1.5">
+          <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+            <ImagePlus className="h-4 w-4" aria-hidden />
+            {imagePreview ? 'Change photo' : 'Choose photo'}
+          </Button>
+          {imagePreview && (
+            <Button type="button" variant="ghost" size="sm" onClick={clearImage}>
+              Remove photo
+            </Button>
+          )}
+        </span>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="hidden"
+          aria-label="Upload item photo"
+          onChange={(e) => pickImage(e.target.files?.[0] ?? null)}
+        />
+      </div>
+    </Field>
+  );
 
   if (isEdit) {
     return (
@@ -206,6 +308,8 @@ export function InventoryForm({
             <Input id="location" placeholder="e.g. Store room A" {...editForm.register('location')} />
           </Field>
         </div>
+
+        {imagePicker}
 
         <Field id="notes" label="Notes" error={errorFor('notes', editForm.formState.errors.notes?.message)}>
           <Textarea id="notes" rows={3} placeholder="Anything worth remembering about this item" {...editForm.register('notes')} />
@@ -292,6 +396,8 @@ export function InventoryForm({
           <Input id="location" placeholder="e.g. Store room A" {...createForm.register('location')} />
         </Field>
       </div>
+
+      {imagePicker}
 
       <Field id="notes" label="Notes" error={errorFor('notes', createForm.formState.errors.notes?.message)}>
         <Textarea id="notes" rows={3} placeholder="Anything worth remembering about this item" {...createForm.register('notes')} />

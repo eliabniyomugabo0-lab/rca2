@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/feedback';
 import { formatDateTime, formatNumber } from '@rca/shared';
-import { requirePermission } from '@/lib/auth';
+import { requirePagePermission } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 
 export const metadata = { title: 'Notification delivery monitor' };
@@ -31,7 +31,10 @@ const STATUS_TONE: Record<string, 'success' | 'warning' | 'danger' | 'secondary'
 };
 
 export default async function NotificationDeliveriesPage() {
-  await requirePermission('notifications.monitor');
+  // Page-level guard: missing permission redirects gracefully instead of
+  // throwing into the error boundary (previously a hard crash when the
+  // notifications.* codes were not yet seeded on the hosted project).
+  await requirePagePermission('notifications.monitor');
   const supabase = await createClient();
   const countFor = (status?: string) => {
     let query = supabase.from('notification_deliveries').select('id', { count: 'exact', head: true });

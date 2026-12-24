@@ -153,6 +153,13 @@ export default function LandingPage() {
               '/images/landing-stadium.jpg',
               '/images/celebration.jpg',
               '/images/team-women.jpg',
+              '/images/hero-stadium.jpg',
+              '/images/flag-officials.jpg',
+              '/images/slider-batsman.jpg',
+              '/images/login-team.jpg',
+              '/images/slider-coaching.jpg',
+              '/images/promo-pavilion.jpg',
+              '/images/news-training.jpg',
             ]}
           />
           <div

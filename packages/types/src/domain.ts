@@ -562,6 +562,9 @@ export interface InventoryItem {
   condition: InventoryCondition;
   location: string | null;
   notes: string | null;
+  /** Storage path inside the `inventory-images` bucket (migration 00012).
+   *  Optional so pre-migration rows (column absent) still type-check. */
+  image_path?: string | null;
   is_active: boolean;
   created_at: Timestamp;
   updated_at: Timestamp;

@@ -77,23 +77,44 @@ export async function createItemAction(input: unknown): Promise<ActionResult> {
     const values = parsed.value;
 
     const supabase = await createClient();
-    const { data, error } = await supabase
+    const payload: Record<string, unknown> = {
+      name: values.name,
+      code: values.code,
+      category_id: values.categoryId || null,
+      // The quantity guard trigger only fires on UPDATE: creation seeds the
+      // starting balance, every later movement must be a transaction row.
+      quantity: values.quantity,
+      unit: values.unit,
+      minimum_stock: values.minimumStock,
+      condition: values.condition,
+      location: values.location || null,
+      notes: values.notes || null,
+    };
+    if (values.imagePath) payload.image_path = values.imagePath;
+
+    let { data, error } = await supabase
       .from('inventory_items')
-      .insert({
-        name: values.name,
-        code: values.code,
-        category_id: values.categoryId || null,
-        // The quantity guard trigger only fires on UPDATE: creation seeds the
-        // starting balance, every later movement must be a transaction row.
-        quantity: values.quantity,
-        unit: values.unit,
-        minimum_stock: values.minimumStock,
-        condition: values.condition,
-        location: values.location || null,
-        notes: values.notes || null,
-      })
+      .insert(payload)
       .select('id')
       .single();
+
+    // Pre-migration-00012 databases have no image_path column: retry without
+    // the photo so the item is still created, and tell the user why the
+    // photo was not saved.
+    if (error && payload.image_path && /image_path/.test(error.message)) {
+      delete payload.image_path;
+      ({ data, error } = await supabase
+        .from('inventory_items')
+        .insert(payload)
+        .select('id')
+        .single());
+      if (!error) {
+        revalidatePath('/inventory');
+        return fail(
+          'Item created, but its photo could not be saved because database migration 00012 has not been applied yet. Apply the pending migrations, then edit the item to add the photo.',
+        );
+      }
+    }
 
     if (error) {
       if (error.code === '23505') {
@@ -129,6 +150,7 @@ export async function updateItemAction(itemId: string, input: unknown): Promise<
     if (values.condition !== undefined) payload.condition = values.condition;
     if (values.location !== undefined) payload.location = values.location || null;
     if (values.notes !== undefined) payload.notes = values.notes || null;
+    if (values.imagePath !== undefined) payload.image_path = values.imagePath || null;
     if (values.isActive !== undefined) payload.is_active = values.isActive;
 
     // `quantity` is deliberately absent — the database rejects direct stock
@@ -136,12 +158,36 @@ export async function updateItemAction(itemId: string, input: unknown): Promise<
     if (Object.keys(payload).length === 0) return succeed(itemId);
 
     const supabase = await createClient();
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('inventory_items')
       .update(payload)
       .eq('id', itemId)
       .select('id')
       .single();
+
+    // Pre-migration-00012 fallback (see createItemAction): save everything
+    // except the photo, then explain why the photo was skipped.
+    if (error && 'image_path' in payload && /image_path/.test(error.message)) {
+      delete payload.image_path;
+      if (Object.keys(payload).length === 0) {
+        return fail(
+          'The photo could not be saved because database migration 00012 has not been applied yet. Apply the pending migrations, then try again.',
+        );
+      }
+      ({ data, error } = await supabase
+        .from('inventory_items')
+        .update(payload)
+        .eq('id', itemId)
+        .select('id')
+        .single());
+      if (!error) {
+        revalidatePath('/inventory');
+        revalidatePath(`/inventory/${itemId}`);
+        return fail(
+          'Changes saved, but the photo could not be saved because database migration 00012 has not been applied yet. Apply the pending migrations, then edit the item to add the photo.',
+        );
+      }
+    }
 
     if (error) {
       if (error.code === 'PGRST116') return fail('That inventory item no longer exists.');
@@ -255,18 +301,35 @@ export async function approveTransactionAction(
 
     const supabase = await createClient();
 
-    const { data: transaction, error: readError } = await supabase
+    // `stock_request_item_id` arrived with migration 00010 (stock requests).
+    // On projects still at the earlier schema the column does not exist and
+    // the combined select fails outright, which would break every approval;
+    // fall back to the core columns — every transaction is then treated as a
+    // legacy one with no stock-request line (the stricter path below).
+    let { data: transaction, error: readError } = await supabase
       .from('inventory_transactions')
       .select('id, status, item_id, notes, type, stock_request_item_id')
       .eq('id', transactionId)
       .maybeSingle();
 
+    if (readError && /stock_request_item_id/.test(readError.message)) {
+      const retry = await supabase
+        .from('inventory_transactions')
+        .select('id, status, item_id, notes, type')
+        .eq('id', transactionId)
+        .maybeSingle();
+      transaction = retry.data as unknown as typeof transaction;
+      readError = retry.error;
+    }
+
     if (readError) return fail(readError.message);
     if (!transaction) return fail('That transaction no longer exists.');
+    const stockRequestItemId =
+      (transaction as { stock_request_item_id?: string | null }).stock_request_item_id ?? null;
     if (transaction.status !== 'pending') {
       return fail('This transaction has already been decided.');
     }
-    if (transaction.type === 'issuance' && transaction.stock_request_item_id) {
+    if (transaction.type === 'issuance' && stockRequestItemId) {
       return fail(
         decision === 'approve'
           ? 'The named recipient must confirm receipt of a prepared request issue.'
@@ -276,7 +339,7 @@ export async function approveTransactionAction(
     if (
       decision === 'approve' &&
       transaction.type === 'issuance' &&
-      !transaction.stock_request_item_id
+      !stockRequestItemId
     ) {
       return fail('This legacy issue has no approved stock request. Reject it and create a stock request instead.');
     }

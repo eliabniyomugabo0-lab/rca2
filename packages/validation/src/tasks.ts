@@ -100,6 +100,15 @@ export const submitTaskSchema = z.object({
 });
 export type SubmitTaskInput = z.infer<typeof submitTaskSchema>;
 
+/** A file already uploaded to the task-attachments bucket, registered against a task. */
+export const registerTaskAttachmentSchema = z.object({
+  fileName: z.string().trim().min(1).max(255),
+  storagePath: z.string().trim().min(1).max(300),
+  mimeType: z.string().trim().min(1).max(120),
+  fileSize: z.coerce.number().int().min(1).max(10 * 1024 * 1024),
+});
+export type RegisterTaskAttachmentInput = z.infer<typeof registerTaskAttachmentSchema>;
+
 /** Reviewer decision on a submitted task. */
 export const reviewTaskSchema = z.object({
   decision: z.enum(['approve', 'reject']),

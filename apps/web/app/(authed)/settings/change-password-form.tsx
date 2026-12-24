@@ -5,7 +5,7 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Field } from '@/components/ui/label';
 import { createClient } from '@/lib/supabase/client';
 import { changePasswordSchema, type ChangePasswordInput } from '@rca/validation';
@@ -85,9 +85,8 @@ export function ChangePasswordForm({ email }: { email: string }) {
         error={form.formState.errors.currentPassword?.message}
         required
       >
-        <Input
+        <PasswordInput
           id="currentPassword"
-          type="password"
           autoComplete="current-password"
           invalid={!!form.formState.errors.currentPassword}
           {...form.register('currentPassword')}
@@ -101,9 +100,8 @@ export function ChangePasswordForm({ email }: { email: string }) {
         hint="At least 10 characters, including a letter and a number."
         required
       >
-        <Input
+        <PasswordInput
           id="newPassword"
-          type="password"
           autoComplete="new-password"
           invalid={!!form.formState.errors.newPassword}
           {...form.register('newPassword')}
@@ -116,9 +114,8 @@ export function ChangePasswordForm({ email }: { email: string }) {
         error={form.formState.errors.confirmPassword?.message}
         required
       >
-        <Input
+        <PasswordInput
           id="confirmPassword"
-          type="password"
           autoComplete="new-password"
           invalid={!!form.formState.errors.confirmPassword}
           {...form.register('confirmPassword')}

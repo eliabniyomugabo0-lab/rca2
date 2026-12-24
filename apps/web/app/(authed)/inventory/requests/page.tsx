@@ -93,6 +93,12 @@ export default async function StockRequestsPage({
   ]);
 
   const requestError = requestResult.error?.message ?? itemResult.error?.message ?? txResult.error?.message;
+  // Pre-migration-00010 databases have no stock_requests tables/columns yet:
+  // PostgREST answers PGRST205 / "column … does not exist". Show an actionable
+  // setup state instead of leaking the raw schema error to staff.
+  const schemaMissing = [requestResult.error, txResult.error].some(
+    (e) => e && (e.code === 'PGRST205' || /stock_requests|stock_request_item_id|schema cache/i.test(e.message)),
+  );
   const requests = (requestResult.data ?? []) as unknown as RequestRow[];
   const items = (itemResult.data ?? []) as unknown as StockRequestItemOption[];
   const transactions = (txResult.data ?? []) as unknown as TransactionRow[];
@@ -115,17 +121,19 @@ export default async function StockRequestsPage({
         title="Stock requests"
         description="Request inventory, review approved quantities, prepare issues, and confirm receipts."
         breadcrumb={[{ label: 'Inventory', href: '/inventory' }, { label: 'Stock requests' }]}
-        actions={canRequest ? <Link href="/inventory/requests?new=1"><Button>New stock request</Button></Link> : undefined}
+        actions={canRequest && !schemaMissing ? <Link href="/inventory/requests?new=1"><Button>New stock request</Button></Link> : undefined}
       />
 
-      {showForm && (
+      {showForm && !schemaMissing && (
         <Card>
           <CardHeader><CardTitle>New request</CardTitle></CardHeader>
           <CardContent><StockRequestForm items={items} /></CardContent>
         </Card>
       )}
 
-      {requestError ? (
+      {schemaMissing ? (
+        <Card><CardContent className="p-8"><EmptyState icon={<ClipboardList className="h-8 w-8" />} title="Stock requests aren't available yet" description="The inventory workflow tables (migration 00010) haven't been applied to this database yet. Apply the pending migrations in order — 00008, 00010, 00011, 00012, 00013 — via the Supabase SQL Editor or `supabase db push`, then refresh this page." /></CardContent></Card>
+      ) : requestError ? (
         <p role="alert" className="rounded-md border border-destructive-border bg-destructive-bg p-3 text-sm text-destructive">Could not load stock requests. {requestError}</p>
       ) : requests.length === 0 ? (
         <Card><CardContent className="p-8"><EmptyState icon={<ClipboardList className="h-8 w-8" />} title="No stock requests" description="Submitted requests will appear here with their approval and issue history." /></CardContent></Card>

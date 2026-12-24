@@ -8,7 +8,7 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { passwordSchema } from '@rca/validation';
 import { resetStaffPasswordAction } from '../actions';
 
@@ -76,9 +76,8 @@ export function PasswordResetForm({ userId }: { userId: string }) {
         hint="At least 10 characters, with a letter and a number. The current password stops working immediately."
         required
       >
-        <Input
+        <PasswordInput
           id="newPassword"
-          type="password"
           autoComplete="new-password"
           invalid={!!errors.password}
           {...register('password')}

@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { createClient } from '@/lib/supabase/client';
 import { resetPasswordSchema, type ResetPasswordInput } from '@rca/validation';
 
@@ -70,9 +70,8 @@ export default function ResetPasswordPage() {
 
           <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
             <Field id="password" label="New password" error={errors.password?.message} required>
-              <Input
+              <PasswordInput
                 id="password"
-                type="password"
                 autoComplete="new-password"
                 invalid={!!errors.password}
                 {...register('password')}
@@ -85,9 +84,8 @@ export default function ResetPasswordPage() {
               error={errors.confirmPassword?.message}
               required
             >
-              <Input
+              <PasswordInput
                 id="confirmPassword"
-                type="password"
                 autoComplete="new-password"
                 invalid={!!errors.confirmPassword}
                 {...register('confirmPassword')}

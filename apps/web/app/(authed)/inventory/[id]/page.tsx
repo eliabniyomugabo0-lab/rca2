@@ -20,7 +20,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { hasPermission, requireUser } from '@/lib/auth';
+import Image from 'next/image';
 import { createClient } from '@/lib/supabase/server';
+import { inventoryImageUrl } from '@/lib/inventory-image';
 import {
   INVENTORY_CONDITION_LABELS,
   INVENTORY_TRANSACTION_LABELS,
@@ -47,6 +49,7 @@ interface ItemRow {
   condition: InventoryCondition;
   location: string | null;
   notes: string | null;
+  image_path?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -191,6 +194,17 @@ export default async function InventoryItemPage({
             <CardTitle>Item details</CardTitle>
           </CardHeader>
           <CardContent>
+            {inventoryImageUrl(item.image_path) && (
+              <div className="relative mb-4 aspect-[16/9] overflow-hidden rounded-xl">
+                <Image
+                  src={inventoryImageUrl(item.image_path) as string}
+                  alt={item.name}
+                  fill
+                  sizes="(min-width: 1024px) 33vw, 100vw"
+                  className="object-cover"
+                />
+              </div>
+            )}
             <dl className="space-y-3 text-sm">
               {facts.map((fact) => (
                 <div key={fact.label} className="flex items-start justify-between gap-3">

@@ -1,6 +1,7 @@
 'use client';
 
 import { ArrowLeftRight, Package, Plus } from 'lucide-react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useState } from 'react';
@@ -29,6 +30,7 @@ import {
   isLowStock,
 } from '@rca/shared';
 import { INVENTORY_CONDITIONS, type InventoryCondition } from '@rca/types';
+import { inventoryImageUrl } from '@/lib/inventory-image';
 import { InventoryForm, type CategoryOption } from './item-form';
 import {
   TransactionForm,
@@ -48,6 +50,7 @@ export interface InventoryItemRow {
   condition: InventoryCondition;
   location: string | null;
   notes: string | null;
+  image_path?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -247,12 +250,23 @@ export function InventoryDirectory({
                 <TableRow key={item.id}>
                   <TableCell className="font-mono text-xs">{item.code}</TableCell>
                   <TableCell>
-                    <Link
-                      href={`/inventory/${item.id}`}
-                      className="font-medium hover:underline focus-ring rounded"
-                    >
-                      {item.name}
-                    </Link>
+                    <span className="flex items-center gap-3">
+                      {inventoryImageUrl(item.image_path) ? (
+                        <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg">
+                          <Image src={inventoryImageUrl(item.image_path) as string} alt="" fill sizes="40px" className="object-cover" />
+                        </span>
+                      ) : (
+                        <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                          <Package className="h-5 w-5" />
+                        </span>
+                      )}
+                      <Link
+                        href={`/inventory/${item.id}`}
+                        className="font-medium hover:underline focus-ring rounded"
+                      >
+                        {item.name}
+                      </Link>
+                    </span>
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {item.category?.name ?? '—'}

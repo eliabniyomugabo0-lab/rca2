@@ -23,6 +23,7 @@ import {
   changeTaskStatusSchema,
   commentSchema,
   createTaskSchema,
+  registerTaskAttachmentSchema,
   reviewTaskSchema,
   submitTaskSchema,
   zodErrorDetails,
@@ -333,6 +334,61 @@ export async function submitTaskAction(taskId: string, input: unknown): Promise<
     return succeed(taskId);
   } catch (error) {
     return toFailure(error, 'Could not submit the task.');
+  }
+}
+
+/**
+ * Register a file the caller already uploaded to the `task-attachments`
+ * bucket (`<task_id>/<uuid>-<filename>`) as a task attachment, so it can be
+ * linked into a completion submission. The storage write policy (migration
+ * 00013) additionally requires task edit rights at the storage layer.
+ */
+export async function registerTaskAttachmentAction(taskId: string, input: unknown): Promise<ActionResult> {
+  try {
+    const user = await requirePermission('task.view');
+
+    const parsed = validate(registerTaskAttachmentSchema, input);
+    if (!parsed.ok) return parsed.result;
+    const values = parsed.value;
+
+    if (!values.storagePath.startsWith(`${taskId}/`)) {
+      return fail('Invalid attachment path for this task.');
+    }
+
+    const supabase = await createClient();
+    const { data: task } = await supabase
+      .from('tasks')
+      .select('id, created_by')
+      .eq('id', taskId)
+      .maybeSingle();
+    if (!task) return fail('That task no longer exists or you do not have access to it.');
+
+    const allowed =
+      task.created_by === user.id ||
+      hasPermission(user.profile, 'task.update_any') ||
+      (await isAssigneeOf(supabase, taskId, user.id));
+    if (!allowed) {
+      return fail('Only an assignee, the task creator, or a manager can attach files to this task.');
+    }
+
+    const { data, error } = await supabase
+      .from('task_attachments')
+      .insert({
+        task_id: taskId,
+        file_name: values.fileName,
+        storage_path: values.storagePath,
+        mime_type: values.mimeType,
+        file_size: values.fileSize,
+        uploaded_by: user.id,
+      })
+      .select('id')
+      .single();
+    if (error) return fail(error.message || 'Could not register the attachment.');
+
+    revalidatePath(`/tasks/${taskId}`);
+    return succeed(data.id);
+  } catch (error) {
+    return toFailure(error, 'Could not register the attachment.');
   }
 }
 

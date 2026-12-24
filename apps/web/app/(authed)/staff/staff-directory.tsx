@@ -1,16 +1,16 @@
 'use client';
 
-import { Plus } from 'lucide-react';
+import { Building2, Eye, Mail, Pencil, Phone } from 'lucide-react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useState } from 'react';
 import { Pagination } from '@/components/shared/pagination';
 import { SearchInput } from '@/components/shared/search-input';
-import { EmployeeStatusBadge, UserStatusBadge } from '@/components/shared/status-badge';
+import { EmployeeStatusBadge } from '@/components/shared/status-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select } from '@/components/ui/input';
 import { getInitials, ROLE_LABELS } from '@rca/shared';
 import type { Profile } from '@rca/types';
@@ -30,10 +30,12 @@ export function StaffDirectory({
   status,
   employmentStatus,
   position,
+  department,
   positions = [],
   departments = [],
+  departmentLabels = {},
   supervisors = [],
-  canCreate,
+  canEditStaff = false,
   canManageRoles,
 }: {
   profiles: Profile[];
@@ -45,10 +47,13 @@ export function StaffDirectory({
   status?: string;
   employmentStatus?: string;
   position?: string;
+  department?: string;
   positions?: string[];
   departments?: { id: string; name: string }[];
+  departmentLabels?: Record<string, string>;
   supervisors?: { id: string; name: string }[];
   canCreate: boolean;
+  canEditStaff?: boolean;
   canManageRoles: boolean;
 }) {
   const router = useRouter();
@@ -67,45 +72,62 @@ export function StaffDirectory({
     [router, searchParams],
   );
 
-  // The create dialog is also reachable via /staff?new=1 (deep link).
+  // The create dialog is also reachable via /staff?new=1 (deep link from the
+  // page header's "Add Staff Member" button).
   const createRequested = searchParams.get('new') === '1';
 
   return (
     <>
-      <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
-        <SearchInput
-          value={search}
-          onChange={(value) => navigate({ q: value || null, page: null })}
-          placeholder="Search name, email, ID or position…"
-          label="Search staff"
-        />
+      <div className="rounded-xl border border-border bg-card p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="min-w-0 flex-1">
+            <SearchInput
+              value={search}
+              onChange={(value) => navigate({ q: value || null, page: null })}
+              placeholder="Search staff by name, phone or position…"
+              label="Search staff"
+            />
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            aria-label="Filter by employment status"
-            className="h-9 w-auto"
-            value={employmentStatus ?? ''}
-            onChange={(e) => navigate({ employmentStatus: e.target.value || null, page: null })}
-          >
-            <option value="">All employment statuses</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-            <option value="on_leave">On leave</option>
-          </Select>
-          <Select
-            aria-label="Filter by position"
-            className="h-9 w-auto"
-            value={position ?? ''}
-            onChange={(e) => navigate({ position: e.target.value || null, page: null })}
-          >
-            <option value="">All positions</option>
-            {positions.map((p) => (
-              <option key={p} value={p}>{p}</option>
-            ))}
-          </Select>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              aria-label="Filter by department"
+              className="h-10 w-auto"
+              value={department ?? ''}
+              onChange={(e) => navigate({ department: e.target.value || null, page: null })}
+            >
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </Select>
+            <Select
+              aria-label="Filter by position"
+              className="h-10 w-auto"
+              value={position ?? ''}
+              onChange={(e) => navigate({ position: e.target.value || null, page: null })}
+            >
+              <option value="">All Positions</option>
+              {positions.map((p) => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </Select>
+            <Select
+              aria-label="Filter by status"
+              className="h-10 w-auto"
+              value={employmentStatus ?? ''}
+              onChange={(e) => navigate({ employmentStatus: e.target.value || null, page: null })}
+            >
+              <option value="">All Status</option>
+              <option value="active">Active</option>
+              <option value="on_leave">On leave</option>
+              <option value="inactive">Inactive</option>
+            </Select>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-muted-foreground">Account status:</span>
           {['active', 'inactive', 'suspended'].map((value) => (
             <button
               key={value}
@@ -119,83 +141,136 @@ export function StaffDirectory({
               </Badge>
             </button>
           ))}
-          {canCreate && (
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" aria-hidden />
-              Add
+          {search || status || employmentStatus || position || department ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ml-auto"
+              onClick={() =>
+                navigate({
+                  q: null,
+                  department: null,
+                  position: null,
+                  employmentStatus: null,
+                  status: null,
+                  role: null,
+                  page: null,
+                })
+              }
+            >
+              Clear filters
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
 
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Employee ID</TableHead>
-            <TableHead>Position</TableHead>
-            <TableHead>Role</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Account</TableHead>
-            <TableHead className="text-right">Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {profiles.map((profile) => (
-            <TableRow key={profile.id}>
-              <TableCell>
-                <Link
-                  href={`/staff/${profile.id}`}
-                  className="flex items-center gap-3 focus-ring rounded"
-                >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-100 text-xs font-semibold text-primary">
-                    {getInitials(profile.first_name, profile.last_name)}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium">
-                      {profile.first_name} {profile.last_name}
-                    </span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {profile.email}
-                    </span>
-                  </span>
-                </Link>
-              </TableCell>
-              <TableCell className="font-mono text-muted-foreground">
-                {profile.employee_number ?? '—'}
-              </TableCell>
-              <TableCell className="text-muted-foreground">{profile.position ?? '—'}</TableCell>
-              <TableCell>
-                <Badge variant="secondary">{ROLE_LABELS[profile.role]}</Badge>
-              </TableCell>
-              <TableCell>
-                <EmployeeStatusBadge status={profile.employee_status} />
-              </TableCell>
-              <TableCell>
-                <UserStatusBadge status={profile.status} />
-              </TableCell>
-              <TableCell className="text-right">
-                <Link href={`/staff/${profile.id}`}>
-                  <Button variant="ghost" size="sm">
-                    View
-                  </Button>
-                </Link>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      {profiles.length === 0 ? (
+        <div className="rounded-xl border border-border bg-card p-10 text-center">
+          <p className="font-medium">No staff match your search</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Try a different name, phone, email or position — or clear the filters above.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {profiles.map((profile) => {
+            const departmentName = profile.department_id
+              ? departmentLabels[profile.department_id]
+              : undefined;
+            return (
+              <article
+                key={profile.id}
+                className="relative rounded-xl border border-border bg-card p-5"
+              >
+                <div className="absolute right-4 top-4">
+                  <EmployeeStatusBadge status={profile.employee_status} />
+                </div>
 
-      <div className="px-4">
-        <Pagination
-          page={page}
-          totalPages={totalPages}
-          total={total}
-          pageSize={pageSize}
-          label="staff members"
-          onPageChange={(next) => navigate({ page: String(next) })}
-        />
-      </div>
+                <div className="flex min-w-0 items-start gap-4">
+                  {profile.avatar_url?.includes('supabase.co') ? (
+                    <span className="relative h-20 w-20 shrink-0 overflow-hidden rounded-full bg-muted">
+                      <Image
+                        src={profile.avatar_url}
+                        alt={`${profile.first_name} ${profile.last_name}`}
+                        fill
+                        sizes="80px"
+                        className="object-cover"
+                      />
+                    </span>
+                  ) : (
+                    <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-primary-100 text-xl font-semibold text-primary">
+                      {getInitials(profile.first_name, profile.last_name)}
+                    </span>
+                  )}
+
+                  <div className="min-w-0 pt-1">
+                    <Link
+                      href={`/staff/${profile.id}`}
+                      className="focus-ring block truncate rounded text-lg font-semibold"
+                    >
+                      {profile.first_name} {profile.last_name}
+                    </Link>
+                    <p className="truncate font-medium text-primary">
+                      {profile.position ?? ROLE_LABELS[profile.role]}
+                    </p>
+                    {profile.position_status !== 'substantive' ? (
+                      <p className="text-xs capitalize text-muted-foreground">
+                        {profile.position_status.replace('_', ' ')} position
+                      </p>
+                    ) : null}
+
+                    <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
+                      {departmentName ? (
+                        <li className="flex items-center gap-2">
+                          <Building2 className="h-4 w-4 shrink-0" aria-hidden />
+                          <span className="truncate">{departmentName}</span>
+                        </li>
+                      ) : null}
+                      {profile.phone ? (
+                        <li className="flex items-center gap-2">
+                          <Phone className="h-4 w-4 shrink-0" aria-hidden />
+                          <span className="truncate">{profile.phone}</span>
+                        </li>
+                      ) : null}
+                      <li className="flex items-center gap-2">
+                        <Mail className="h-4 w-4 shrink-0" aria-hidden />
+                        <span className="truncate">{profile.email}</span>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex gap-2">
+                  <Link href={`/staff/${profile.id}`}>
+                    <Button size="sm">
+                      <Eye className="h-4 w-4" aria-hidden />
+                      View Profile
+                    </Button>
+                  </Link>
+                  {canEditStaff ? (
+                    <Link href={`/staff/${profile.id}`}>
+                      <Button size="sm" variant="outline">
+                        <Pencil className="h-4 w-4" aria-hidden />
+                        Edit
+                      </Button>
+                    </Link>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        total={total}
+        pageSize={pageSize}
+        label="staff members"
+        onPageChange={(next) => navigate({ page: String(next) })}
+      />
 
       <Dialog
         open={createOpen || createRequested}
@@ -219,8 +294,6 @@ export function StaffDirectory({
           canManageRoles={canManageRoles}
         />
       </Dialog>
-
-      {/* Deep-linked create dialog and paging live inside this component. */}
     </>
   );
 }

@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -32,6 +33,7 @@ import {
   type InventoryCondition,
   type InventoryTransactionType,
 } from '@rca/types';
+import { inventoryImageUrl } from '@/lib/inventory-image';
 import { ApprovalActions } from '../approvals/approval-actions';
 import { InventoryDirectory, type InventoryItemRow } from './inventory-directory';
 import type { CategoryOption } from './item-form';
@@ -71,6 +73,7 @@ interface HubItem {
   unit: string;
   minimum_stock: number;
   created_at: string;
+  image_path?: string | null;
 }
 
 interface HubTransaction {
@@ -204,7 +207,8 @@ export default async function InventoryPage({
         .neq('type', 'issuance'),
       supabase
         .from('inventory_items')
-        .select('id, name, code, category_id, quantity, unit, minimum_stock, created_at')
+        // `*` keeps this read working before migration 00012 adds image_path.
+        .select('*')
         .eq('is_active', true)
         .order('name', { ascending: true })
         .limit(HUB_SCAN_LIMIT),
@@ -605,7 +609,13 @@ export default async function InventoryPage({
                     const critical = item.quantity === 0 || item.quantity / item.minimum_stock <= 0.5;
                     return (
                       <li key={item.id} className="flex items-center gap-2.5">
-                        <AlertTriangle className={`h-4 w-4 shrink-0 ${critical ? 'text-destructive' : 'text-amber-500'}`} aria-hidden />
+                        {inventoryImageUrl(item.image_path) ? (
+                          <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg">
+                            <Image src={inventoryImageUrl(item.image_path) as string} alt="" fill sizes="36px" className="object-cover" />
+                          </span>
+                        ) : (
+                          <AlertTriangle className={`h-4 w-4 shrink-0 ${critical ? 'text-destructive' : 'text-amber-500'}`} aria-hidden />
+                        )}
                         <Link href={`/inventory/${item.id}`} className="min-w-0 flex-1 truncate font-medium hover:text-primary">
                           {item.name} – Only {formatNumber(item.quantity)} left
                         </Link>

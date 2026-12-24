@@ -147,6 +147,26 @@ export default async function StaffDetailPage({
       .limit(10),
   ]);
 
+  const canAuditView = hasPermission(viewer.profile, 'audit.view');
+  const { data: auditRows } = canAuditView
+    ? await supabase
+        .from('audit_logs')
+        .select(
+          `id, action, table_name, created_at,
+           actor:profiles!audit_logs_user_id_fkey(id, first_name, last_name)`,
+        )
+        .eq('record_id', profile.id)
+        .order('created_at', { ascending: false })
+        .limit(10)
+    : { data: null };
+  const profileActivity = (auditRows ?? []) as unknown as {
+    id: string;
+    action: string;
+    table_name: string;
+    created_at: string;
+    actor: { id: string; first_name: string; last_name: string } | null;
+  }[];
+
   const canEdit = hasPermission(viewer.profile, 'staff.update');
   const canManageRoles = hasPermission(viewer.profile, 'user.roles.manage');
   const canDeactivate = hasPermission(viewer.profile, 'staff.deactivate');
@@ -237,6 +257,7 @@ export default async function StaffDetailPage({
           ['History', 'history'],
           ['Issued', 'issued-documents'],
           ['Corrections', 'corrections'],
+          ['Activity', 'activity'],
         ].map(([label, id]) => (
           <a
             key={id}
@@ -641,6 +662,42 @@ export default async function StaffDetailPage({
                 <ul className="divide-y divide-border">
                   {corrections.map((request) => (
                     <CorrectionReviewItem key={request.id} request={request} canReview={canReviewCorrections} />
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card id="activity" className="scroll-mt-24">
+            <CardHeader>
+              <CardTitle>Profile activity &amp; audit history</CardTitle>
+              <CardDescription>Latest recorded changes to this profile</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!canAuditView ? (
+                <p className="text-sm text-muted-foreground">
+                  The audit trail is restricted to users with audit access.
+                </p>
+              ) : profileActivity.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No recorded activity for this profile yet.</p>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {profileActivity.map((entry) => (
+                    <li key={entry.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium capitalize">
+                          {entry.action} · {entry.table_name}
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          {entry.actor
+                            ? `by ${formatFullName(entry.actor.first_name, entry.actor.last_name)}`
+                            : 'System'}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {formatDate(entry.created_at)}
+                      </span>
+                    </li>
                   ))}
                 </ul>
               )}
