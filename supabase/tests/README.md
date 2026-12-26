@@ -36,22 +36,28 @@ database, credentials — no shared data or secrets with production), then:
    the production project — do not `link`/`db push` from this repo without
    explicitly selecting the staging ref (approval-gated step).
 
-3. **Seed the staging accounts.** `supabase/config.toml` has
-   `[db.seed] enabled = false`, and on a hosted project `seed.sql` never
-   runs automatically (its auth-users section is local-only). Hosted
-   process: (a) create/import the demo auth users with the Admin API script
+3. **Seed the staging accounts — only AFTER migrations (Section 2).**
+   `supabase/config.toml` has `[db.seed] enabled = false`, and on a hosted
+   project `seed.sql` never runs automatically (its auth-users section is
+   local-only). Correct hosted sequence: (a) apply all migrations first
+   (the profile-creation trigger the auth users rely on comes from 00001);
+   then (b) create/import the demo auth users with the Admin API script
    `npm run seed:users`, using the **staging** service-role key from staging
-   env only; then (b) load the remainder of `seed.sql` in the staging SQL
-   Editor. Skipping (a) is the usual cause of “Incorrect email or password”.
+   env only; then (c) load the remainder of `seed.sql` in the staging SQL
+   Editor. Skipping (b) is the usual cause of “Incorrect email or password”.
 
 ## 2. Planned execution order (awaiting authorisation — do not run yet)
 
-1. `supabase/tests/tier1-preflight.sql` — read-only; on the fresh staging
-   project it first shows an empty `supabase_migrations.schema_migrations`.
-2. Apply migrations to the **fresh** staging project in filename order:
+1. Apply migrations to the **fresh** staging project in filename order:
    00001 → 00002 → … → 00014 (00009 included; it is only ambiguous against a
    pre-existing database with unknown history).
-3. Re-run `tier1-preflight.sql` — policies/index/trigger in hardened form.
+2. Run `supabase/tests/tier1-preflight.sql` (read-only) — policies/index/
+   trigger in hardened form. Note: on a brand-new project the
+   `supabase_migrations.schema_migrations` history table may not exist
+   before the first migration is applied, so §A of the preflight can error
+   until migrations exist; an error there on a fresh project is expected,
+   not a failure. After migrations, §A becomes the authoritative record.
+3. Seed staging accounts (Section 1, step 3 sequence).
 4. Run the REST tests (below).
 5. Manual app-level checks (Section 4).
 
@@ -71,13 +77,33 @@ node supabase/tests/tier1-rest-tests.mjs
 ```
 
 Fail-closed behaviour: the script validates the expected ref and URL
-**before any HTTP request** — missing, malformed, mismatched, or
-production refs are rejected; an arbitrary non-production URL is never
-accepted. Every call uses the acting account's own token (admin /
-authorised staff / unauthorised staff are distinct fixtures); no
-service-role key is used by this script, and no credential is printed.
-Fixtures carry a unique run id; cleanup deletes only records/objects
-created by that run (exact id/path filters) and reports anything retained.
+**before any HTTP request** — the URL must be exactly
+`https://<expected-ref>.supabase.co` (no port, path, query, fragment or
+trailing slash); missing, malformed, mismatched, or production refs are
+rejected; an arbitrary non-production URL is never accepted. Every call
+uses the acting account's own token (admin / authorised staff /
+unauthorised staff are distinct fixtures); no service-role key is used by
+this script, and no credential is printed. Every request has a timeout
+(15s; 20s for cleanup), and a timeout is reported as a failure, never a pass.
+
+**Exit codes:** `0` all executed tests passed, `1` any FAIL or cleanup
+failure, `2` configuration error (no HTTP made). Skipped tests
+(`SKIP-APP-REQUIRED`) count neither as passes nor failures.
+
+**Strict negative assertions:** HTTP 401, 5xx and unrelated 404s never
+count as authorisation proof. Expected denials: T1 storage read — 403 or
+404 (Storage hides denied objects; existence is first proven by an
+authorised 200 read), document-row probe — 200 with zero rows; T3 forged
+signature insert — 403 (RLS/pg 42501); T5 illegal status jump — 400 with
+pg P0001 (guard trigger) or 403.
+
+Fixtures carry a unique run id and are tracked immediately after creation;
+cleanup runs from a `finally` block (ordinary exceptions included) and
+deletes only records/objects created by that run (exact id/path filters,
+FK-safe order), reporting anything retained. **Limitation:** `finally`
+cannot run after forced process termination (SIGKILL) or machine
+shutdown — retained fixtures from such a run must be deleted manually by
+their `TEST-T1-<RUN_ID>` titles / `<RUN_ID>` paths.
 
 Covers: unauthorised confidential storage read, authorised reads, illegal
 status jump, draft metadata edit, forged + duplicate signature insert

@@ -140,10 +140,30 @@ export function StaffForm({
     setServerError(null);
     const supabase = createClient();
     const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-    const path = `${profile.id}/avatar-${Date.now()}.${ext}`;
-    const { error } = await supabase.storage.from('avatars').upload(path, file, { upsert: true });
+    const stamp = Date.now();
+    let path = `${profile.id}/avatar-${stamp}.${ext}`;
+    let { error } = await supabase.storage.from('avatars').upload(path, file, { upsert: true });
+    if (error && /row-level security|403|unauthorized/i.test(error.message)) {
+      // The avatars write policy only allows uploads into the uploader's own
+      // folder (00003), so an administrator editing another member is rejected
+      // when targeting that member's folder. Retry under the signed-in user's
+      // own folder — the bucket is publicly readable, so the resulting URL
+      // works on the profile either way. (Migration 00015 additionally allows
+      // staff.update holders to write the profile owner's folder directly.)
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user && user.id !== profile.id) {
+        path = `${user.id}/avatar-${stamp}.${ext}`;
+        ({ error } = await supabase.storage.from('avatars').upload(path, file, { upsert: true }));
+      }
+    }
     if (error) {
-      setServerError(error.message);
+      setServerError(
+        /row-level security|403|unauthorized/i.test(error.message)
+          ? 'You do not have permission to upload a profile photo for this staff member.'
+          : error.message,
+      );
       setAvatarBusy(false);
       return;
     }
