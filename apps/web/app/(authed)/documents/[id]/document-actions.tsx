@@ -714,6 +714,7 @@ export function DocumentActions({
         }
         destructive={confirm?.kind === 'cancel' || confirm?.kind === 'revoke' || confirm?.kind === 'delete-attachment'}
         loading={busy}
+        error={confirm ? error : null}
       />
     </div>
   );

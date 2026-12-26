@@ -1,6 +1,6 @@
 'use client';
 
-import { X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import { useEffect, type ReactNode } from 'react';
 import { cn } from '@rca/shared';
 import { Button } from './button';
@@ -102,6 +102,7 @@ export function ConfirmDialog({
   confirmLabel = 'Confirm',
   destructive = false,
   loading = false,
+  error,
 }: {
   open: boolean;
   onClose: () => void;
@@ -111,6 +112,8 @@ export function ConfirmDialog({
   confirmLabel?: string;
   destructive?: boolean;
   loading?: boolean;
+  /** Action failure to surface inside the dialog (dialog stays open). */
+  error?: string | null;
 }) {
   return (
     <Dialog
@@ -128,7 +131,18 @@ export function ConfirmDialog({
         </>
       }
     >
-      <p className="text-sm text-muted-foreground">{message}</p>
+      <div className="space-y-3">
+        {error ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-destructive-border bg-destructive-bg px-3 py-2 text-sm text-destructive"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span>{error}</span>
+          </div>
+        ) : null}
+        <p className="text-sm text-muted-foreground">{message}</p>
+      </div>
     </Dialog>
   );
 }
