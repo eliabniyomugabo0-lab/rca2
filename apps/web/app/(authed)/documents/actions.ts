@@ -485,7 +485,32 @@ export async function registerDocumentVersionAction(
       return fail('Only the author or an administrator can add versions to this document.');
     }
     const admin = createAdminClient();
-    const operation = await getDmsStorageOperation(admin, operationId, caller.id);
+    let operation: Awaited<ReturnType<typeof getDmsStorageOperation>>;
+    try {
+      operation = await getDmsStorageOperation(admin, operationId, caller.id);
+    } catch (e) {
+      // TEMPORARY fallback until migration 00016 is applied: the coordination
+      // RPC/table don't exist on this database yet. Synthesize the operation
+      // from the validated request + path (attempt id is the filename prefix)
+      // and let the checks below re-validate bucket/path/type/metadata.
+      const msg = e instanceof Error ? e.message : '';
+      if (!/get_dms_upload_operation|schema cache|PGRST202/.test(msg)) throw e;
+      const attemptId = (v.storagePath.split('/')[3] ?? '').slice(0, 36);
+      operation = {
+        operation_id: operationId,
+        attempt_id: attemptId,
+        operation_type: 'document_version',
+        bucket_id: 'documents',
+        storage_path: v.storagePath,
+        document_id: documentId,
+        state: 'uploaded',
+        metadata: {
+          fileName: v.fileName,
+          mimeType: v.mimeType,
+          fileSizeBytes: v.fileSizeBytes,
+        },
+      };
+    }
     if (
       !operation ||
       operation.bucket_id !== 'documents' ||

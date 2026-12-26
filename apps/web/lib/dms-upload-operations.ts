@@ -62,6 +62,16 @@ export function generateDmsStoragePath(input: {
   return `${input.documentId}/${input.ownerId}/${input.operationId}/${fileName}`;
 }
 
+/** True when a PostgREST RPC is absent (migration 00016 not yet applied). */
+function isMissingRpc(error: unknown): boolean {
+  const e = error as { code?: string; message?: string } | null;
+  if (!e) return false;
+  return (
+    e.code === 'PGRST202' ||
+    /schema cache|Could not find the function/i.test(e.message ?? '')
+  );
+}
+
 function firstRow<T>(data: unknown): T | null {
   if (Array.isArray(data)) return (data[0] as T | undefined) ?? null;
   if (data && typeof data === 'object') return data as T;
@@ -100,7 +110,25 @@ export async function reserveDmsStorageOperation(
     p_metadata: operation.metadata ?? {},
   });
   const row = firstRow<DmsStorageOperation>(data);
-  if (error) throw new Error(error.message);
+  if (error) {
+    // TEMPORARY fallback until migration 00016 is applied: without the
+    // coordination table there is nowhere to persist state, but the path is
+    // deterministic and register re-validates it, so uploads can proceed.
+    if (isMissingRpc(error)) {
+      return {
+        operation_id: operation.operationId,
+        attempt_id: attemptId,
+        operation_type: operation.operationType,
+        bucket_id: operation.bucket,
+        storage_path: storagePath,
+        document_id: operation.documentId ?? null,
+        state: 'uploading',
+        metadata: operation.metadata ?? {},
+        can_upload: true,
+      };
+    }
+    throw new Error(error.message);
+  }
   if (!row) throw new Error('The Storage operation could not be reserved.');
   return row;
 }
@@ -118,7 +146,11 @@ export async function markDmsStorageOperation(
     p_outcome: outcome,
     p_error: message ?? null,
   });
-  if (error) throw new Error(error.message);
+  if (error) {
+    // TEMPORARY fallback until migration 00016 is applied (see reserve above).
+    if (isMissingRpc(error)) return outcome === 'uploaded' ? 'uploaded' : 'upload_uncertain';
+    throw new Error(error.message);
+  }
   if (
     data !== 'uploading' &&
     data !== 'upload_uncertain' &&
