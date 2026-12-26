@@ -31,7 +31,28 @@ import {
 export interface ActionResult {
   ok: boolean;
   error?: { message: string; details?: Record<string, string[]> };
-  data?: { id?: string };
+  data?: {
+    id?: string;
+    operationId?: string;
+    attemptId?: string;
+    documentId?: string;
+    storagePath?: string;
+    newAttemptRequired?: boolean;
+    state?:
+      | 'removed'
+      | 'referenced'
+      | 'in_progress'
+      | 'uploading'
+      | 'upload_uncertain'
+      | 'uploaded'
+      | 'upload_failed'
+      | 'registered'
+      | 'deleting'
+      | 'cleanup_failed'
+      | 'deleted';
+    canUpload?: boolean;
+    warning?: string;
+  };
 }
 
 const fail = (message: string, details?: Record<string, string[]>): ActionResult => ({

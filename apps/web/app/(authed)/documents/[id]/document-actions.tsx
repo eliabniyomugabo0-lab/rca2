@@ -12,7 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -32,16 +32,21 @@ import { humanize, STATUS_VARIANT } from '../types';
 import { createClient } from '@/lib/supabase/client';
 import {
   actOnStepAction,
+  beginDmsStorageUploadAction,
   cancelDocumentAction,
+  cleanupUnregisteredDocumentUploadAction,
   deleteAttachmentAction,
   getAttachmentUrlAction,
   getDocumentVersionUrlAction,
   issueDocumentAction,
+  markDmsStorageUploadAction,
   registerAttachmentAction,
   revokeDocumentAction,
   signDocumentAction,
   submitDocumentAction,
 } from '../actions';
+import { runUploadRecovery, type UploadSession } from '@/lib/upload-recovery';
+import { fileFingerprint } from '@/lib/upload-operation-persistence';
 
 export interface EnrichedStep extends DocumentStep {
   mine: boolean;
@@ -90,8 +95,22 @@ export function DocumentActions({
   const [revokeReason, setRevokeReason] = useState('');
   const [showRevokeForm, setShowRevokeForm] = useState(false);
   const [attFile, setAttFile] = useState<File | null>(null);
+  const [pendingAttachment, setPendingAttachment] = useState<
+    (UploadSession & { file?: File; fileFingerprint: string }) | null
+  >(null);
   const [attBusy, setAttBusy] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const recoveryKey = `rca:dms:attachment:${document.id}`;
+
+  useEffect(() => {
+    const raw = window.localStorage.getItem(recoveryKey);
+    if (!raw) return;
+    try {
+      setPendingAttachment(JSON.parse(raw) as UploadSession & { fileFingerprint: string });
+    } catch {
+      window.localStorage.removeItem(recoveryKey);
+    }
+  }, [recoveryKey]);
 
   const run = async (fn: () => Promise<{ ok: boolean; error?: { message: string } }>, success: string) => {
     setBusy(true);
@@ -140,48 +159,158 @@ export function DocumentActions({
   };
 
   const onAddAttachment = async () => {
-    if (!attFile) {
+    const pendingSession = pendingAttachment?.nextAttemptRequired
+      ? {
+          ...pendingAttachment,
+          operationId: crypto.randomUUID(),
+          attemptId: undefined,
+          storagePath: '',
+          retryAt: 'upload' as const,
+          nextAttemptRequired: false,
+          retiredOperationIds: [
+            ...(pendingAttachment.retiredOperationIds ?? []),
+            pendingAttachment.operationId,
+          ],
+        }
+      : pendingAttachment;
+    const selectedFile = pendingSession?.file ?? attFile;
+    if (!selectedFile) {
       setError('Choose a file to attach.');
       return;
     }
-    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(attFile.type)) {
+    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(selectedFile.type)) {
       setError('Attachments must be PDF, JPG or PNG files.');
       return;
     }
-    if (attFile.size > 10 * 1024 * 1024) {
+    if (selectedFile.size > 10 * 1024 * 1024) {
       setError('Attachment must be 10 MB or smaller.');
+      return;
+    }
+    const selectedFingerprint = fileFingerprint(selectedFile);
+    if (pendingSession && pendingSession.fileFingerprint !== selectedFingerprint) {
+      setError('Select the same file used for the interrupted upload before retrying.');
       return;
     }
     setAttBusy(true);
     setError(null);
     setNotice(null);
-    const supabase = createClient();
-    const safeName = attFile.name.replace(/[^\w.\-]+/g, '_');
-    const storagePath = `${document.id}/${crypto.randomUUID()}-${safeName}`;
-    const { error: uploadError } = await supabase.storage
-      .from('documents')
-      .upload(storagePath, attFile, { contentType: attFile.type });
-    if (uploadError) {
-      setAttBusy(false);
-      setError(uploadError.message);
-      return;
-    }
-    const result = await registerAttachmentAction(document.id, {
-      storagePath,
-      fileName: attFile.name,
-      mimeType: attFile.type,
-      fileSizeBytes: attFile.size,
+    const safeName = selectedFile.name.replace(/[^\w.\-]+/g, '_');
+    const session: UploadSession = pendingSession ?? {
+      documentId: document.id,
+      operationId: crypto.randomUUID(),
+      storagePath: '',
+      retryAt: 'upload',
+    };
+    const persistedSession = { ...session, fileFingerprint: selectedFingerprint };
+    window.localStorage.setItem(recoveryKey, JSON.stringify(persistedSession));
+    setPendingAttachment({ ...persistedSession, file: selectedFile });
+    const result = await runUploadRecovery({
+      session,
+      resumeAt: pendingSession?.retryAt,
+      prepareUpload: async (currentSession) => {
+        const reserved = await beginDmsStorageUploadAction({
+          operationId: currentSession.operationId,
+          operationType: 'document_attachment',
+          bucket: 'documents',
+          documentId: document.id,
+          metadata: {
+            fileName: selectedFile.name,
+            mimeType: selectedFile.type,
+            fileSizeBytes: selectedFile.size,
+          },
+        });
+        if (reserved.ok && reserved.data?.storagePath) {
+          const resolved = {
+            ...currentSession,
+            attemptId: reserved.data.attemptId,
+            storagePath: reserved.data.storagePath,
+          };
+          window.localStorage.setItem(
+            recoveryKey,
+            JSON.stringify({ ...resolved, fileFingerprint: selectedFingerprint }),
+          );
+          setPendingAttachment({ ...resolved, file: selectedFile, fileFingerprint: selectedFingerprint });
+        }
+        return reserved;
+      },
+      upload: async (currentSession) => {
+        const supabase = createClient();
+        const { error: uploadError } = await supabase.storage
+          .from('documents')
+          .upload(currentSession.storagePath, selectedFile, { contentType: selectedFile.type });
+        return { error: uploadError };
+      },
+      markUpload: (currentSession, outcome, message) =>
+        markDmsStorageUploadAction(currentSession.operationId, outcome, message),
+      register: (currentSession) =>
+        registerAttachmentAction(document.id, {
+          storagePath: currentSession.storagePath,
+          fileName: selectedFile.name,
+          mimeType: selectedFile.type,
+          fileSizeBytes: selectedFile.size,
+        }, currentSession.operationId),
+      cleanup: (currentSession) =>
+        cleanupUnregisteredDocumentUploadAction(currentSession.operationId),
     });
     setAttBusy(false);
     if (!result.ok) {
-      setError(result.error?.message ?? 'Could not add the attachment.');
+      if (result.retryAt !== 'draft') {
+        const nextPending = {
+          ...session,
+          operationId: result.operationId ?? session.operationId,
+          storagePath: result.storagePath ?? session.storagePath,
+          retryAt: result.retryAt,
+          attemptId: result.attemptId,
+          nextAttemptRequired: result.newAttemptRequired,
+          retiredOperationIds: result.retiredOperationIds,
+          file: selectedFile,
+          fileFingerprint: selectedFingerprint,
+        };
+        setPendingAttachment(nextPending);
+        window.localStorage.setItem(
+          recoveryKey,
+          JSON.stringify({ ...nextPending, file: undefined }),
+        );
+      }
+      setError(result.message);
       return;
     }
+    setPendingAttachment(null);
+    window.localStorage.removeItem(recoveryKey);
     setNotice('Attachment added.');
     setAttFile(null);
     const input = window.document.getElementById('attFileInput') as HTMLInputElement | null;
     if (input) input.value = '';
     router.refresh();
+  };
+
+  const onRetryAttachmentCleanup = async () => {
+    if (!pendingAttachment) return;
+    setError(null);
+    try {
+      const result = await cleanupUnregisteredDocumentUploadAction(
+        pendingAttachment.operationId,
+      );
+      if (!result.ok || result.data?.state === 'in_progress') {
+        setError(result.error?.message ?? 'Cleanup is still in progress. Retry safely later.');
+        return;
+      }
+      setError(
+        result.data?.state === 'referenced'
+          ? 'The attachment is already registered and was retained. Retry registration to reconcile it.'
+        : 'The unregistered attachment was removed safely. Retry to upload it to a new Storage path.',
+      );
+      if (result.data?.state === 'removed') {
+        const nextPending = {
+        ...pendingAttachment,
+        nextAttemptRequired: true,
+        };
+        setPendingAttachment(nextPending);
+        window.localStorage.setItem(recoveryKey, JSON.stringify(nextPending));
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Cleanup could not be confirmed.');
+    }
   };
 
   const onViewAttachment = async (id: string) => {
@@ -469,9 +598,14 @@ export function DocumentActions({
                   onChange={(e) => setAttFile(e.target.files?.[0] ?? null)}
                 />
               </Field>
-              <Button type="button" size="sm" variant="outline" disabled={!attFile} loading={attBusy} onClick={() => void onAddAttachment()}>
-                Add attachment
+              <Button type="button" size="sm" variant="outline" disabled={!attFile && !pendingAttachment} loading={attBusy} onClick={() => void onAddAttachment()}>
+                {pendingAttachment ? 'Retry attachment' : 'Add attachment'}
               </Button>
+              {pendingAttachment && (
+                <Button type="button" size="sm" variant="ghost" disabled={attBusy} onClick={() => void onRetryAttachmentCleanup()}>
+                  Retry safe cleanup
+                </Button>
+              )}
             </div>
           )}
         </CardContent>

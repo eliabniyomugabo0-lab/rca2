@@ -3,14 +3,21 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/label';
 import { Input, Select } from '@/components/ui/input';
 import { createClient } from '@/lib/supabase/client';
+import { runUploadRecovery, type UploadSession } from '@/lib/upload-recovery';
+import { fileFingerprint } from '@/lib/upload-operation-persistence';
 import { signatureProfileSchema, type SignatureProfileInput } from '@rca/validation';
-import { registerSignatureProfileAction } from '../../documents/actions';
+import {
+  beginDmsStorageUploadAction,
+  cleanupUnregisteredSignatureUploadAction,
+  markDmsStorageUploadAction,
+  registerSignatureProfileAction,
+} from '../../documents/actions';
 
 export function SignatureEnrolForm({
   userId,
@@ -27,6 +34,11 @@ export function SignatureEnrolForm({
   const [serverError, setServerError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<
+    (UploadSession & { file?: File; fileFingerprint: string; values: SignatureProfileInput }) | null
+  >(null);
+  const recoveryKey = `rca:dms:signature:${userId}`;
 
   const form = useForm<SignatureProfileInput>({
     resolver: zodResolver(signatureProfileSchema),
@@ -41,46 +53,200 @@ export function SignatureEnrolForm({
     },
   });
 
+  useEffect(() => {
+    const raw = window.localStorage.getItem(recoveryKey);
+    if (!raw) return;
+    try {
+      const saved = JSON.parse(raw) as UploadSession & {
+        fileFingerprint: string;
+        values: SignatureProfileInput;
+      };
+      setPendingUpload(saved);
+      form.reset(saved.values);
+    } catch {
+      window.localStorage.removeItem(recoveryKey);
+    }
+  }, [form, recoveryKey]);
+
   const onSubmit = async (values: SignatureProfileInput) => {
     setServerError(null);
-    if (!file) {
+    setWarning(null);
+    const pendingSession = pendingUpload?.nextAttemptRequired
+      ? {
+          ...pendingUpload,
+          operationId: crypto.randomUUID(),
+          attemptId: undefined,
+          storagePath: '',
+          retryAt: 'upload' as const,
+          nextAttemptRequired: false,
+          retiredOperationIds: [
+            ...(pendingUpload.retiredOperationIds ?? []),
+            pendingUpload.operationId,
+          ],
+        }
+      : pendingUpload;
+    const selectedFile = pendingSession?.file ?? file;
+    if (!selectedFile) {
       setServerError('Choose a PNG image of your signature (up to 2 MB).');
       return;
     }
-    if (file.type !== 'image/png') {
+    if (selectedFile.type !== 'image/png') {
       setServerError('Signature image must be a PNG file.');
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
+    if (selectedFile.size > 2 * 1024 * 1024) {
       setServerError('Signature image must be 2 MB or smaller.');
       return;
     }
-
-    const supabase = createClient();
-    const signaturePath = `${userId}/${crypto.randomUUID()}.png`;
-    const { error: uploadError } = await supabase.storage
-      .from('signatures')
-      .upload(signaturePath, file, { contentType: 'image/png' });
-    if (uploadError) {
-      setServerError(uploadError.message);
+    const selectedFingerprint = fileFingerprint(selectedFile);
+    if (pendingSession && pendingSession.fileFingerprint !== selectedFingerprint) {
+      setServerError('Select the same image used for the interrupted enrollment before retrying.');
       return;
     }
 
-    const result = await registerSignatureProfileAction({
-      ...values,
-      signaturePath,
-      fileName: file.name,
-      mimeType: 'image/png',
-      fileSizeBytes: file.size,
+    const session: UploadSession = pendingSession ?? {
+      documentId: userId,
+      operationId: crypto.randomUUID(),
+      storagePath: '',
+      retryAt: 'upload',
+    };
+    const persistedSession = {
+      ...session,
+      fileFingerprint: selectedFingerprint,
+      values,
+    };
+    window.localStorage.setItem(recoveryKey, JSON.stringify(persistedSession));
+    setPendingUpload({ ...persistedSession, file: selectedFile });
+    const result = await runUploadRecovery({
+      session,
+      resumeAt: pendingSession?.retryAt,
+      prepareUpload: async (currentSession) => {
+        const currentPending = {
+          ...currentSession,
+          fileFingerprint: selectedFingerprint,
+          values,
+        };
+        window.localStorage.setItem(recoveryKey, JSON.stringify(currentPending));
+        setPendingUpload({ ...currentPending, file: selectedFile });
+        const reserved = await beginDmsStorageUploadAction({
+          operationId: currentSession.operationId,
+          operationType: 'signature_profile',
+          bucket: 'signatures',
+          metadata: {
+            displayName: values.displayName,
+            officialPosition: values.officialPosition,
+            departmentId: values.departmentId || null,
+            fileName: selectedFile.name,
+            mimeType: 'image/png',
+            fileSizeBytes: selectedFile.size,
+          },
+        });
+        if (reserved.ok && reserved.data?.storagePath) {
+          const resolved = {
+            ...currentSession,
+            attemptId: reserved.data.attemptId,
+            storagePath: reserved.data.storagePath,
+          };
+          window.localStorage.setItem(
+            recoveryKey,
+            JSON.stringify({
+              ...resolved,
+              fileFingerprint: selectedFingerprint,
+              values,
+            }),
+          );
+          setPendingUpload({
+            ...resolved,
+            file: selectedFile,
+            fileFingerprint: selectedFingerprint,
+            values,
+          });
+        }
+        return reserved;
+      },
+      upload: async (currentSession) => {
+        const supabase = createClient();
+        const { error: uploadError } = await supabase.storage
+          .from('signatures')
+          .upload(currentSession.storagePath, selectedFile, { contentType: 'image/png' });
+        return { error: uploadError };
+      },
+      markUpload: (currentSession, outcome, message) =>
+        markDmsStorageUploadAction(currentSession.operationId, outcome, message),
+      register: (currentSession) =>
+        registerSignatureProfileAction({
+          ...values,
+          signaturePath: currentSession.storagePath,
+          fileName: selectedFile.name,
+          mimeType: 'image/png',
+          fileSizeBytes: selectedFile.size,
+        }, currentSession.operationId),
+      cleanup: (currentSession) =>
+        cleanupUnregisteredSignatureUploadAction(currentSession.operationId),
     });
     if (!result.ok) {
-      setServerError(result.error?.message ?? 'Could not register your signature.');
+      setPendingUpload({
+        ...session,
+        operationId: result.operationId ?? session.operationId,
+        storagePath: result.storagePath ?? session.storagePath,
+        retryAt: result.retryAt === 'register' ? 'register' : 'upload',
+        attemptId: result.attemptId,
+        nextAttemptRequired: result.newAttemptRequired,
+        retiredOperationIds: result.retiredOperationIds,
+        file: selectedFile,
+        fileFingerprint: selectedFingerprint,
+        values,
+      });
+      window.localStorage.setItem(
+        recoveryKey,
+        JSON.stringify({
+          ...session,
+          operationId: result.operationId ?? session.operationId,
+          storagePath: result.storagePath ?? session.storagePath,
+          retryAt: result.retryAt === 'register' ? 'register' : 'upload',
+          attemptId: result.attemptId,
+          nextAttemptRequired: result.newAttemptRequired,
+          retiredOperationIds: result.retiredOperationIds,
+          fileFingerprint: selectedFingerprint,
+          values,
+        }),
+      );
+      setServerError(result.message);
       return;
     }
     setDone(true);
+    setPendingUpload(null);
+    window.localStorage.removeItem(recoveryKey);
     setFile(null);
+    setWarning(result.warning ?? null);
     form.reset({ ...values, signaturePath: '', fileName: '' });
     router.refresh();
+  };
+
+  const retryCleanup = async () => {
+    if (!pendingUpload) return;
+    setServerError(null);
+    try {
+      const result = await cleanupUnregisteredSignatureUploadAction(
+        pendingUpload.operationId,
+      );
+      if (!result.ok || result.data?.state === 'in_progress') {
+        setServerError(result.error?.message ?? 'Cleanup is still in progress. Retry safely later.');
+        return;
+      }
+      setServerError(
+        result.data?.state === 'referenced'
+          ? 'This signature image is already registered and was retained. Retry enrollment to reconcile it.'
+          : 'The unregistered signature image was removed safely. Retry to upload it to a new Storage path.',
+      );
+      if (result.data?.state === 'removed') {
+        const nextPending = { ...pendingUpload, nextAttemptRequired: true };
+        setPendingUpload(nextPending);
+        window.localStorage.setItem(recoveryKey, JSON.stringify(nextPending));
+      }
+    } catch (error) {
+      setServerError(error instanceof Error ? error.message : 'Cleanup could not be confirmed.');
+    }
   };
 
   return (
@@ -100,16 +266,17 @@ export function SignatureEnrolForm({
           <span>Signature submitted for verification. An administrator must verify it before you can sign.</span>
         </p>
       )}
+      {warning && <p role="alert" className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-warning">{warning}</p>}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="sigDisplayName" label="Full name (as it should appear)" error={form.formState.errors.displayName?.message} required>
-          <Input id="sigDisplayName" invalid={!!form.formState.errors.displayName} {...form.register('displayName')} />
+          <Input id="sigDisplayName" disabled={Boolean(pendingUpload)} invalid={!!form.formState.errors.displayName} {...form.register('displayName')} />
         </Field>
         <Field id="sigPosition" label="Official position" error={form.formState.errors.officialPosition?.message} required>
-          <Input id="sigPosition" invalid={!!form.formState.errors.officialPosition} {...form.register('officialPosition')} />
+          <Input id="sigPosition" disabled={Boolean(pendingUpload)} invalid={!!form.formState.errors.officialPosition} {...form.register('officialPosition')} />
         </Field>
         <Field id="sigDepartment" label="Department" error={form.formState.errors.departmentId?.message}>
-          <Select id="sigDepartment" {...form.register('departmentId')}>
+          <Select id="sigDepartment" disabled={Boolean(pendingUpload)} {...form.register('departmentId')}>
             <option value="">None</option>
             {departments.map((dept) => (
               <option key={dept.id} value={dept.id}>{dept.name}</option>
@@ -132,9 +299,14 @@ export function SignatureEnrolForm({
         never used as a signature.
       </p>
 
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        {pendingUpload && (
+          <Button type="button" variant="outline" onClick={() => void retryCleanup()}>
+            Retry safe cleanup
+          </Button>
+        )}
         <Button type="submit" loading={form.formState.isSubmitting}>
-          Submit for verification
+          {pendingUpload ? 'Retry signature registration' : 'Submit for verification'}
         </Button>
       </div>
     </form>

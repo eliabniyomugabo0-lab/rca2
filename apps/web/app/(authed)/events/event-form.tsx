@@ -1,9 +1,9 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ExternalLink, LocateFixed, MapPin } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import type { z } from 'zod';
 import { Button } from '@/components/ui/button';
@@ -63,6 +63,93 @@ function DateTimeField({ id, label, value, error, required, onChange }: DateTime
         onChange={(event) => onChange(toIso(event.target.value))}
       />
     </Field>
+  );
+}
+
+/**
+ * Optional interactive Google Map preview for the location text field.
+ * Uses the keyless Maps embed (`output=embed`) — no API key, billing or
+ * extra dependency. The preview is purely visual: the free-text location
+ * value is what the server stores, so the map can never break saving.
+ * Updates are debounced while typing; the embed itself supports pan/zoom.
+ */
+function LocationMapPreview({
+  value,
+  onSetLocation,
+}: {
+  value: string;
+  onSetLocation: (value: string) => void;
+}) {
+  const [debounced, setDebounced] = useState(value.trim());
+  const [geoError, setGeoError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value.trim()), 600);
+    return () => clearTimeout(timer);
+  }, [value]);
+
+  const useCurrentLocation = () => {
+    setGeoError(null);
+    if (!('geolocation' in navigator)) {
+      setGeoError('Geolocation is not available in this browser.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        onSetLocation(`${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`);
+      },
+      () => setGeoError('Could not get your current location. Type the venue name instead.'),
+      { timeout: 10_000 },
+    );
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <MapPin className="h-3.5 w-3.5" aria-hidden />
+          Map preview <span className="font-normal">(optional)</span>
+        </span>
+        <span className="flex items-center gap-1">
+          <Button type="button" variant="ghost" size="sm" onClick={useCurrentLocation}>
+            <LocateFixed className="h-3.5 w-3.5" aria-hidden />
+            Use my current location
+          </Button>
+          {debounced.length >= 3 ? (
+            <a
+              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(debounced)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="focus-ring inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:underline"
+            >
+              Open in Google Maps
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+            </a>
+          ) : null}
+        </span>
+      </div>
+
+      {geoError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {geoError}
+        </p>
+      ) : null}
+
+      {debounced.length >= 3 ? (
+        <iframe
+          title={`Map preview for ${debounced}`}
+          src={`https://maps.google.com/maps?q=${encodeURIComponent(debounced)}&t=&z=14&ie=UTF8&iwloc=&output=embed`}
+          className="h-52 w-full rounded-lg border border-border"
+          loading="lazy"
+          referrerPolicy="no-referrer-when-downgrade"
+        />
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Start typing a location (e.g. Gahanga Cricket Stadium) to preview it here. The text you
+          enter is what gets saved with the event.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -209,6 +296,11 @@ export function EventForm({
           {statusField(editForm)}
         </div>
 
+        <LocationMapPreview
+          value={editForm.watch('location') ?? ''}
+          onSetLocation={(v) => editForm.setValue('location', v, { shouldDirty: true })}
+        />
+
         <Field
           id="description"
           label="Description"
@@ -275,6 +367,11 @@ export function EventForm({
         />
         {statusField(createForm)}
       </div>
+
+      <LocationMapPreview
+        value={createForm.watch('location') ?? ''}
+        onSetLocation={(v) => createForm.setValue('location', v, { shouldDirty: true })}
+      />
 
       <Field
         id="description"

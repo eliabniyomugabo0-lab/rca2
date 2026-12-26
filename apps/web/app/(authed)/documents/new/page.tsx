@@ -71,6 +71,7 @@ export default async function NewDocumentPage() {
       <Card>
         <CardContent className="p-6">
           <NewDocumentForm
+            userId={user.id}
             categories={(categories ?? []) as DocumentCategoryRecord[]}
             departments={departments ?? []}
             profiles={(profiles ?? []).map((p) => ({

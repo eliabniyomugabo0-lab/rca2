@@ -74,7 +74,7 @@ export function VerificationsList({
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={() => void preview(row.profile_id)}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => void preview(row.id)}>
           <Eye className="h-4 w-4" aria-hidden /> Preview
         </Button>
         {mode === 'pending' && (

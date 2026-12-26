@@ -42,9 +42,17 @@ import {
   verifySignatureProfileSchema,
   workflowSchema,
 } from '@rca/validation';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { createAdminClient, hasServiceRoleKey } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { hasPermission, requirePermission, requireUser } from '@/lib/auth';
+import {
+  claimAndRunDmsStorageCleanup,
+  confirmDmsStorageUpload,
+  fingerprintRequest,
+  getDmsStorageOperation,
+  markDmsStorageOperation,
+  reserveDmsStorageOperation,
+} from '@/lib/dms-upload-operations';
 import type { ActionResult } from '../staff/actions';
 import type { SigningAction } from '@rca/types';
 
@@ -54,6 +62,10 @@ const fail = (message: string, details?: Record<string, string[]>): ActionResult
 });
 
 const succeed = (id?: string): ActionResult => ({ ok: true, data: id ? { id } : {} });
+const succeedWithWarning = (id: string, warning?: string): ActionResult => ({
+  ok: true,
+  data: { id, ...(warning ? { warning } : {}) },
+});
 
 function validate<T>(schema: z.ZodType<T>, input: unknown) {
   const parsed = schema.safeParse(input);
@@ -76,6 +88,164 @@ function toFailure(error: unknown, fallback: string): ActionResult {
 
 type Admin = ReturnType<typeof createAdminClient>;
 type Caller = Awaited<ReturnType<typeof requireUser>>;
+
+function isDocumentUploadPath(
+  documentId: string,
+  ownerId: string,
+  operationId: string,
+  attemptId: string,
+  storagePath: string,
+): boolean {
+  const parts = storagePath.split('/');
+  const fileName = parts[3];
+  return (
+    parts.length === 4 &&
+    parts[0] === documentId &&
+    parts[1] === ownerId &&
+    parts[2] === operationId &&
+    fileName !== undefined &&
+    fileName.startsWith(`${attemptId}-`) &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-[A-Za-z0-9._-]{1,180}$/i.test(
+      fileName,
+    )
+  );
+}
+
+function isSignatureUploadPath(
+  userId: string,
+  operationId: string,
+  attemptId: string,
+  storagePath: string,
+): boolean {
+  return storagePath === `${userId}/${operationId}/${attemptId}.png`;
+}
+
+function matchesOperationMetadata(
+  metadata: Record<string, unknown> | undefined,
+  expected: Record<string, unknown>,
+): boolean {
+  return Boolean(
+    metadata &&
+      Object.entries(expected).every(([key, value]) => metadata[key] === value),
+  );
+}
+
+const storageOperationInputSchema = z.object({
+  operationId: z.string().uuid(),
+  operationType: z.enum([
+    'document_version',
+    'document_attachment',
+    'document_template',
+    'template_copy',
+    'signature_profile',
+    'signed_version',
+  ]),
+  bucket: z.enum(['documents', 'signatures']),
+  documentId: z.string().uuid().nullable().optional(),
+  metadata: z.record(z.string(), z.unknown()).default({}),
+});
+
+export async function beginDmsStorageUploadAction(input: unknown): Promise<ActionResult> {
+  try {
+    const caller = await requireUser();
+    const parsed = storageOperationInputSchema.safeParse(input);
+    if (!parsed.success) return fail('The upload operation details are invalid.');
+    const v = parsed.data;
+
+    if (v.operationType === 'signature_profile') {
+      if (v.bucket !== 'signatures') {
+        return fail('The signature image bucket is invalid.');
+      }
+      if (v.documentId) return fail('A signature operation cannot reference a document.');
+    } else if (v.operationType === 'document_template') {
+      await requirePermission('documents.configure');
+      if (v.bucket !== 'documents' || v.documentId) {
+        return fail('The template upload details are invalid.');
+      }
+    } else {
+      if (v.bucket !== 'documents' || !v.documentId) {
+        return fail('The uploaded file does not belong to this document.');
+      }
+      const supabase = await createClient();
+      const { data: doc, error } = await supabase
+        .from('documents')
+        .select('author_id')
+        .eq('id', v.documentId)
+        .single();
+      if (error || !doc) return fail('That document no longer exists or is not accessible.');
+      if (doc.author_id !== caller.id && !hasPermission(caller.profile, 'documents.configure')) {
+        return fail('Only the document author or an administrator can upload to this document.');
+      }
+    }
+
+    const operation = await reserveDmsStorageOperation(createAdminClient(), {
+      operationId: v.operationId,
+      ownerId: caller.id,
+      operationType: v.operationType,
+      bucket: v.bucket,
+      fileName: v.metadata.fileName,
+      documentId: v.documentId ?? null,
+      metadata: v.metadata,
+    });
+    return {
+      ok: true,
+      data: {
+        operationId: operation.operation_id,
+        attemptId: operation.attempt_id,
+        storagePath: operation.storage_path,
+        documentId: operation.document_id ?? undefined,
+        state: operation.state,
+        canUpload: operation.can_upload,
+      },
+    };
+  } catch (error) {
+    return toFailure(error, 'Could not reserve the upload operation.');
+  }
+}
+
+export async function markDmsStorageUploadAction(
+  operationId: string,
+  outcome: 'uploaded' | 'uncertain',
+  message?: string,
+): Promise<ActionResult> {
+  try {
+    if (outcome !== 'uploaded' && outcome !== 'uncertain') {
+      return fail('The Storage upload outcome is invalid.');
+    }
+    const caller = await requireUser();
+    const state = await markDmsStorageOperation(
+      createAdminClient(),
+      operationId,
+      caller.id,
+      outcome,
+      message,
+    );
+    return { ok: true, data: { operationId, state } };
+  } catch (error) {
+    return toFailure(error, 'Could not update the upload operation state.');
+  }
+}
+
+export async function getDmsStorageUploadOperationAction(
+  operationId: string,
+): Promise<ActionResult> {
+  try {
+    const caller = await requireUser();
+    const operation = await getDmsStorageOperation(createAdminClient(), operationId, caller.id);
+    if (!operation) return fail('The upload operation was not found.');
+    return {
+      ok: true,
+      data: {
+        operationId: operation.operation_id,
+        storagePath: operation.storage_path,
+        documentId: operation.document_id ?? undefined,
+        state: operation.state,
+      },
+    };
+  } catch (error) {
+    return toFailure(error, 'Could not retrieve the upload operation.');
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Authority resolution (category-scoped grants)                       */
@@ -198,12 +368,54 @@ function sha256Hex(bytes: ArrayBuffer): string {
 /* Create / register versions / submit                                 */
 /* ------------------------------------------------------------------ */
 
-export async function createDocumentAction(input: unknown): Promise<ActionResult> {
+export async function createDocumentAction(
+  input: unknown,
+  operationId: string,
+): Promise<ActionResult> {
   try {
     const caller = await requirePermission('documents.create');
     const parsed = validate(documentCreateSchema, input);
     if (!parsed.ok) return parsed.result;
     const v = parsed.value;
+    if (!z.string().uuid().safeParse(operationId).success) {
+      return fail('The document creation operation is invalid.');
+    }
+
+    // Direct insert under the caller's own session. RLS (documents_insert
+    // policy) enforces the same category create-authority gate, and raw
+    // Postgres errors are mapped to actionable messages instead of surfacing
+    // "new row violates row-level security policy" to the user. Used when no
+    // service-role key is configured, or when the idempotent RPC from
+    // migration 00016 has not been applied to this database yet.
+    const createViaUserSession = async (): Promise<ActionResult> => {
+      const supabase = await createClient();
+      const { data, error } = await supabase
+        .from('documents')
+        .insert({
+          title: v.title,
+          category_id: v.categoryId,
+          source: v.source,
+          department_id: v.departmentId || null,
+          profile_id: v.profileId || null,
+          author_id: caller.id,
+        })
+        .select('id')
+        .single();
+      if (error) {
+        if (/row-level security|42501/.test(error.message)) {
+          return fail(
+            'You are not authorised to create documents in this category. Ask an administrator to grant create authority for this category.',
+          );
+        }
+        return fail(error.message);
+      }
+      revalidatePath('/documents');
+      return succeed(data.id);
+    };
+
+    if (!hasServiceRoleKey()) {
+      return createViaUserSession();
+    }
 
     const admin = createAdminClient();
     const configured = await hasAnyGrant(admin, v.categoryId, 'create');
@@ -215,23 +427,34 @@ export async function createDocumentAction(input: unknown): Promise<ActionResult
       return fail('You are not authorised to create documents in this category. Ask an administrator to grant create authority.');
     }
 
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('documents')
-      .insert({
-        title: v.title,
-        category_id: v.categoryId,
-        source: v.source,
-        department_id: v.departmentId || null,
-        profile_id: v.profileId || null,
-        author_id: caller.id,
-      })
-      .select('id')
-      .single();
-    if (error) return fail(error.message);
+    const { data, error } = await admin.rpc('create_dms_document_request', {
+      p_operation_id: operationId,
+      p_owner_id: caller.id,
+      p_request_fingerprint: fingerprintRequest({ kind: 'document', input: v }),
+      p_template_id: null,
+      p_title: v.title,
+      p_category_id: v.categoryId,
+      p_source: v.source,
+      p_department_id: v.departmentId || null,
+      p_profile_id: v.profileId || null,
+    });
+    if (error) {
+      const code = (error as { code?: string }).code ?? '';
+      if (code === '42501' || /row-level security/.test(error.message)) {
+        return fail(
+          'You are not authorised to create documents in this category. Ask an administrator to grant create authority for this category.',
+        );
+      }
+      if (code === 'PGRST202' || /create_dms_document_request|schema cache/.test(error.message)) {
+        // Migration 00016 not applied on this database yet — fall back to the
+        // direct user-session insert (loses RPC idempotency, keeps RLS gate).
+        return createViaUserSession();
+      }
+      return fail(error.message);
+    }
 
     revalidatePath('/documents');
-    return succeed(data.id);
+    return succeed(typeof data === 'string' ? data : undefined);
   } catch (error) {
     return toFailure(error, 'Could not create the document.');
   }
@@ -240,74 +463,233 @@ export async function createDocumentAction(input: unknown): Promise<ActionResult
 export async function registerDocumentVersionAction(
   documentId: string,
   input: unknown,
+  operationId: string,
 ): Promise<ActionResult> {
   try {
     const caller = await requireUser();
     const parsed = validate(documentVersionSchema, input);
     if (!parsed.ok) return parsed.result;
     const v = parsed.value;
-
-    if (!v.storagePath.startsWith(`${documentId}/`)) {
-      return fail('The uploaded file does not belong to this document.');
+    if (!z.string().uuid().safeParse(operationId).success) {
+      return fail('The upload operation is invalid.');
     }
 
     const supabase = await createClient();
     const { data: doc, error: docError } = await supabase
       .from('documents')
-      .select('id, author_id, status')
+      .select('id, author_id, status, current_version_id')
       .eq('id', documentId)
       .single();
     if (docError) return fail('That document no longer exists or is not accessible.');
     if (doc.author_id !== caller.id && !hasPermission(caller.profile, 'documents.configure')) {
       return fail('Only the author or an administrator can add versions to this document.');
     }
-    if (!['draft', 'changes_requested', 'rejected'].includes(doc.status)) {
-      return fail('Versions can only be added while the document is a draft, changes-requested, or rejected.');
+    const admin = createAdminClient();
+    const operation = await getDmsStorageOperation(admin, operationId, caller.id);
+    if (
+      !operation ||
+      operation.bucket_id !== 'documents' ||
+      operation.storage_path !== v.storagePath ||
+      !isDocumentUploadPath(
+        documentId,
+        caller.id,
+        operationId,
+        operation.attempt_id,
+        v.storagePath,
+      ) ||
+      operation.document_id !== documentId ||
+      !['document_version', 'template_copy', 'signed_version'].includes(operation.operation_type) ||
+      !matchesOperationMetadata(operation.metadata, {
+        fileName: v.fileName,
+        mimeType: v.mimeType,
+        fileSizeBytes: v.fileSizeBytes,
+      })
+    ) {
+      return fail('The upload operation does not match this document version.');
     }
 
+    const { data: existingVersion, error: existingError } = await admin
+      .from('document_versions')
+      .select('id, document_id, sha256, file_name, mime_type, file_size_bytes')
+      .eq('storage_path', v.storagePath)
+      .maybeSingle();
+    if (existingError) return fail(existingError.message);
+
     // Hash the exact stored bytes server-side (authoritative integrity).
-    const admin = createAdminClient();
     const { data: file, error: downloadError } = await admin.storage
       .from('documents')
       .download(v.storagePath);
     if (downloadError || !file) return fail('The uploaded file could not be read back from storage.');
+    if (file.size !== v.fileSizeBytes) {
+      return fail('The uploaded file size does not match the registered file details.');
+    }
     const hash = sha256Hex(await file.arrayBuffer());
 
-    const { data: latest } = await admin
-      .from('document_versions')
-      .select('version')
-      .eq('document_id', documentId)
-      .order('version', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const nextVersion = ((latest?.version as number | undefined) ?? 0) + 1;
+    let versionId: string;
+    if (existingVersion) {
+      if (
+        existingVersion.document_id !== documentId ||
+        existingVersion.file_name !== v.fileName ||
+        existingVersion.mime_type !== v.mimeType ||
+        existingVersion.file_size_bytes !== v.fileSizeBytes ||
+        (existingVersion.sha256 && existingVersion.sha256 !== hash)
+      ) {
+        return fail('This storage object is already registered with different document details.');
+      }
+      versionId = existingVersion.id;
+    } else {
+      if (!['draft', 'changes_requested', 'rejected'].includes(doc.status)) {
+        return fail('Versions can only be added while the document is a draft, changes-requested, or rejected.');
+      }
+      if (operation.state !== 'uploaded') {
+        try {
+          await confirmDmsStorageUpload(admin, operationId, caller.id);
+        } catch (error) {
+          return toFailure(error, 'The uploaded file could not be confirmed.');
+        }
+      }
 
-    const { data, error } = await supabase
-      .from('document_versions')
-      .insert({
-        document_id: documentId,
-        version: nextVersion,
-        storage_path: v.storagePath,
-        file_name: v.fileName,
-        mime_type: v.mimeType,
-        file_size_bytes: v.fileSizeBytes,
-        sha256: hash,
-        uploaded_by: caller.id,
-      })
-      .select('id')
-      .single();
-    if (error) return fail(error.message);
+      const { data: latest, error: latestError } = await admin
+        .from('document_versions')
+        .select('version')
+        .eq('document_id', documentId)
+        .order('version', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (latestError) return fail(latestError.message);
+      const nextVersion = ((latest?.version as number | undefined) ?? 0) + 1;
 
-    const { error: updateError } = await supabase
-      .from('documents')
-      .update({ current_version_id: data.id })
-      .eq('id', documentId);
-    if (updateError) return fail(updateError.message);
+      const { data, error } = await supabase
+        .from('document_versions')
+        .insert({
+          document_id: documentId,
+          version: nextVersion,
+          storage_path: v.storagePath,
+          file_name: v.fileName,
+          mime_type: v.mimeType,
+          file_size_bytes: v.fileSizeBytes,
+          sha256: hash,
+          uploaded_by: caller.id,
+        })
+        .select('id')
+        .single();
+      if (error) {
+        // A retried/concurrent request may already have inserted this exact
+        // storage path. Reconcile it instead of creating another version.
+        const { data: racedVersion, error: racedError } = await admin
+          .from('document_versions')
+          .select('id, document_id, sha256, file_name, mime_type, file_size_bytes')
+          .eq('storage_path', v.storagePath)
+          .maybeSingle();
+        if (racedError) return fail(racedError.message);
+        if (
+          !racedVersion ||
+          racedVersion.document_id !== documentId ||
+          racedVersion.file_name !== v.fileName ||
+          racedVersion.mime_type !== v.mimeType ||
+          racedVersion.file_size_bytes !== v.fileSizeBytes ||
+          (racedVersion.sha256 && racedVersion.sha256 !== hash)
+        ) {
+          return fail(error.message);
+        }
+        versionId = racedVersion.id;
+      } else {
+        versionId = data.id;
+      }
+    }
+
+    if (doc.current_version_id !== versionId) {
+      if (!['draft', 'changes_requested', 'rejected'].includes(doc.status)) {
+        return fail('The version is registered, but the document has advanced; its current version was not changed.');
+      }
+      const { data: updated, error: updateError } = await supabase
+        .from('documents')
+        .update({ current_version_id: versionId })
+        .eq('id', documentId)
+        .in('status', ['draft', 'changes_requested', 'rejected'])
+        .select('id')
+        .maybeSingle();
+      if (updateError) return fail(updateError.message);
+      if (!updated) {
+        const { data: latestDocument, error: latestDocumentError } = await supabase
+          .from('documents')
+          .select('current_version_id')
+          .eq('id', documentId)
+          .maybeSingle();
+        if (latestDocumentError) return fail(latestDocumentError.message);
+        if (latestDocument?.current_version_id !== versionId) {
+          return fail('The version is registered, but the document advanced before it could become current.');
+        }
+      }
+    }
 
     revalidatePath(`/documents/${documentId}`);
-    return succeed(data.id);
+    return succeed(versionId);
   } catch (error) {
     return toFailure(error, 'Could not register the document version.');
+  }
+}
+
+/**
+ * Remove only a caller-owned upload that has not been registered or attached
+ * to any DMS record. A referenced object is deliberately left untouched.
+ */
+export async function cleanupUnregisteredDocumentUploadAction(
+  operationId: string,
+): Promise<ActionResult> {
+  try {
+    const caller = await requireUser();
+    const admin = createAdminClient();
+    const operation = await getDmsStorageOperation(admin, operationId, caller.id);
+    if (!operation || operation.bucket_id !== 'documents') {
+      return fail('The document upload operation was not found.');
+    }
+    if (
+      operation.operation_type === 'document_template' &&
+      operation.document_id === null
+    ) {
+      if (!hasPermission(caller.profile, 'documents.configure')) {
+        return fail('Only an administrator can clean up a template upload.');
+      }
+    } else if (!operation.document_id) {
+      return fail('The document upload operation is not bound to a document.');
+    } else if (
+      !isDocumentUploadPath(
+        operation.document_id,
+        caller.id,
+        operation.operation_id,
+        operation.attempt_id,
+        operation.storage_path,
+      )
+    ) {
+      return fail('The uploaded file path is invalid for this document.');
+    } else {
+      const { data: doc, error: docError } = await (await createClient())
+        .from('documents')
+        .select('author_id')
+        .eq('id', operation.document_id)
+        .maybeSingle();
+      if (docError) return fail(docError.message);
+      if (!doc) return fail('That document no longer exists.');
+      if (doc.author_id !== caller.id && !hasPermission(caller.profile, 'documents.configure')) {
+        return fail('Only the document author or an administrator can clean up this upload.');
+      }
+    }
+
+    const cleanup = await claimAndRunDmsStorageCleanup(admin, operationId, caller.id);
+    if (cleanup.state === 'referenced') {
+      return { ok: true, data: { state: 'referenced' } };
+    }
+    if (cleanup.state === 'in_progress') {
+      return {
+        ok: false,
+        data: { operationId, state: 'in_progress' },
+        error: { message: cleanup.error ?? 'Cleanup is blocked until the upload or registration state is confirmed.' },
+      };
+    }
+    return { ok: true, data: { state: 'removed' } };
+  } catch (error) {
+    return toFailure(error, 'Could not safely clean up the uploaded file.');
   }
 }
 
@@ -571,6 +953,7 @@ export async function signDocumentAction(stepId: string): Promise<ActionResult> 
       .from('staff_signature_profiles')
       .select('*')
       .eq('profile_id', caller.id)
+      .eq('is_active', true)
       .maybeSingle();
     if (!sigProfile || sigProfile.verification_status !== 'verified' || !sigProfile.is_active) {
       return fail(
@@ -652,14 +1035,38 @@ export async function signDocumentAction(stepId: string): Promise<ActionResult> 
       .limit(1)
       .single();
     const nextVersion = ((latest?.version as number | undefined) ?? 0) + 1;
-    const stampedPath = `${step.document_id}/${randomUUID()}-signed-v${nextVersion}.pdf`;
+    const uploadOperationId = randomUUID();
+    const storageOperation = await reserveDmsStorageOperation(admin, {
+      operationId: uploadOperationId,
+      ownerId: caller.id,
+      operationType: 'signed_version',
+      bucket: 'documents',
+      fileName: `signed-v${nextVersion}.pdf`,
+      documentId: step.document_id,
+      metadata: {
+        fileName: `signed-v${nextVersion}.pdf`,
+        mimeType: 'application/pdf',
+        fileSizeBytes: stampedBytes.length,
+      },
+    });
+    const stampedPath = storageOperation.storage_path;
 
-    const { error: uploadError } = await admin.storage
-      .from('documents')
-      .upload(stampedPath, stampedBytes, { contentType: 'application/pdf' });
-    if (uploadError) return fail(uploadError.message);
+    if (storageOperation.can_upload) {
+      const { error: uploadError } = await admin.storage
+        .from('documents')
+        .upload(stampedPath, stampedBytes, { contentType: 'application/pdf' });
+      if (uploadError) {
+        await markDmsStorageOperation(admin, uploadOperationId, caller.id, 'uncertain', uploadError.message);
+        return fail(
+          `The signed copy upload outcome is uncertain: ${uploadError.message}. The attempt was retained and will not be reused; reconcile it before retrying.`,
+        );
+      }
+      await markDmsStorageOperation(admin, uploadOperationId, caller.id, 'uploaded');
+    } else if (storageOperation.state !== 'uploaded' && storageOperation.state !== 'registered') {
+      return fail('The signed-copy upload is already in progress. Retry after it settles.');
+    }
 
-    const { data: newVersion, error: versionError } = await admin
+    let { data: newVersion, error: versionError } = await admin
       .from('document_versions')
       .insert({
         document_id: step.document_id,
@@ -673,7 +1080,32 @@ export async function signDocumentAction(stepId: string): Promise<ActionResult> 
       })
       .select('id')
       .single();
-    if (versionError) return fail(versionError.message);
+    if (versionError || !newVersion) {
+      const { data: existingVersion, error: existingVersionError } = await admin
+        .from('document_versions')
+        .select('id, document_id, sha256, file_name, mime_type, file_size_bytes')
+        .eq('storage_path', stampedPath)
+        .maybeSingle();
+      if (existingVersionError) return fail(existingVersionError.message);
+      if (
+        !existingVersion ||
+        existingVersion.document_id !== step.document_id ||
+        existingVersion.sha256 !== stampedHash ||
+        existingVersion.file_name !== `signed-v${nextVersion}.pdf` ||
+        existingVersion.mime_type !== 'application/pdf' ||
+        existingVersion.file_size_bytes !== stampedBytes.length
+      ) {
+        const cleanup = await claimAndRunDmsStorageCleanup(admin, uploadOperationId, caller.id);
+        return fail(
+          `${versionError?.message ?? 'The signed version could not be registered.'}${
+            cleanup.state === 'removed'
+              ? ' The unregistered file was removed.'
+              : ' Safe cleanup remains pending or the file is referenced.'
+          }`,
+        );
+      }
+      newVersion = { id: existingVersion.id };
+    }
 
     const { error: sigError2 } = await admin.from('document_signatures').insert({
       document_id: step.document_id,
@@ -1130,53 +1562,182 @@ export async function setDocumentAclAction(documentId: string, input: unknown): 
 /* Signature profiles                                                  */
 /* ------------------------------------------------------------------ */
 
-export async function registerSignatureProfileAction(input: unknown): Promise<ActionResult> {
+export async function registerSignatureProfileAction(
+  input: unknown,
+  operationId: string,
+): Promise<ActionResult> {
   try {
     const caller = await requireUser();
     const parsed = validate(signatureProfileSchema, input);
     if (!parsed.ok) return parsed.result;
     const v = parsed.value;
-
-    if (!v.signaturePath.startsWith(`${caller.id}/`)) {
-      return fail('The signature image does not belong to your account folder.');
+    if (!z.string().uuid().safeParse(operationId).success) {
+      return fail('The signature upload operation is invalid.');
     }
 
-    // Re-enrolment replaces the previous profile (verification resets to
-    // pending); the service-role client is used because the verification
-    // guard trigger correctly blocks owners from mutating those fields.
     const admin = createAdminClient();
-    const { data: existing } = await admin
-      .from('staff_signature_profiles')
-      .select('id, signature_path')
-      .eq('profile_id', caller.id)
-      .maybeSingle();
-    if (existing) {
-      await admin.storage.from('signatures').remove([existing.signature_path]).catch(() => undefined);
-      await admin.from('staff_signature_profiles').delete().eq('id', existing.id);
+    const operation = await getDmsStorageOperation(admin, operationId, caller.id);
+    if (
+      !operation ||
+      operation.bucket_id !== 'signatures' ||
+      operation.operation_type !== 'signature_profile' ||
+      operation.storage_path !== v.signaturePath ||
+      !isSignatureUploadPath(
+        caller.id,
+        operationId,
+        operation.attempt_id,
+        v.signaturePath,
+      ) ||
+      !matchesOperationMetadata(operation.metadata, {
+        displayName: v.displayName,
+        officialPosition: v.officialPosition,
+        departmentId: v.departmentId || null,
+        fileName: v.fileName,
+        mimeType: v.mimeType,
+        fileSizeBytes: v.fileSizeBytes,
+      })
+    ) {
+      return fail('The signature upload operation does not match this image.');
     }
+
+    const { data: existingPathProfile, error: existingPathError } = await admin
+      .from('staff_signature_profiles')
+      .select('*')
+      .eq('signature_path', v.signaturePath)
+      .maybeSingle();
+    if (existingPathError) return fail(existingPathError.message);
+    if (existingPathProfile) {
+      if (
+        existingPathProfile.profile_id !== caller.id ||
+        existingPathProfile.display_name !== v.displayName ||
+        existingPathProfile.official_position !== v.officialPosition ||
+        existingPathProfile.department_id !== (v.departmentId || null) ||
+        existingPathProfile.mime_type !== v.mimeType ||
+        existingPathProfile.file_size_bytes !== v.fileSizeBytes
+      ) {
+        return fail('This signature image is already registered with different profile details.');
+      }
+      return succeed(existingPathProfile.id);
+    }
+
+    if (operation.state !== 'uploaded') {
+      try {
+        await confirmDmsStorageUpload(admin, operationId, caller.id);
+      } catch (error) {
+        return toFailure(error, 'The uploaded signature image could not be confirmed.');
+      }
+    }
+
+    const { data: image, error: imageError } = await admin.storage
+      .from('signatures')
+      .download(v.signaturePath);
+    if (imageError || !image) return fail('The uploaded signature image could not be read back from storage.');
+    if (image.size !== v.fileSizeBytes) {
+      return fail('The uploaded signature image size does not match the submitted details.');
+    }
+
+    const { data: pendingProfile, error: pendingError } = await admin
+      .from('staff_signature_profiles')
+      .select('*')
+      .eq('profile_id', caller.id)
+      .eq('verification_status', 'pending')
+      .maybeSingle();
+    if (pendingError) return fail(pendingError.message);
+    if (pendingProfile) {
+      return fail('A signature profile is already awaiting verification. Resolve that request before enrolling another.');
+    }
+
+    const newProfile = {
+      profile_id: caller.id,
+      display_name: v.displayName,
+      official_position: v.officialPosition,
+      department_id: v.departmentId || null,
+      signature_path: v.signaturePath,
+      mime_type: v.mimeType,
+      file_size_bytes: v.fileSizeBytes,
+      verification_status: 'pending',
+      verification_notes: null,
+      verified_by: null,
+      verified_at: null,
+      is_active: false,
+      revoked_at: null,
+      revoked_by: null,
+      revocation_reason: null,
+    };
 
     const { data, error } = await admin
       .from('staff_signature_profiles')
-      .insert({
-        profile_id: caller.id,
-        display_name: v.displayName,
-        official_position: v.officialPosition,
-        department_id: v.departmentId || null,
-        signature_path: v.signaturePath,
-        mime_type: v.mimeType,
-        file_size_bytes: v.fileSizeBytes,
-        verification_status: 'pending',
-        is_active: false,
-      })
+      .insert(newProfile)
       .select('id')
       .single();
-    if (error) return fail(error.message);
+    let profileId = data?.id;
+    if (error || !profileId) {
+      const { data: committed, error: reconcileError } = await admin
+        .from('staff_signature_profiles')
+        .select('*')
+        .eq('signature_path', v.signaturePath)
+        .maybeSingle();
+      if (reconcileError) {
+        return fail(
+          `${error?.message ?? 'Registration response was interrupted.'} Registration could not be confirmed; retry this operation without removing the uploaded image.`,
+        );
+      }
+      if (
+        committed?.profile_id !== caller.id ||
+        committed.display_name !== v.displayName ||
+        committed.official_position !== v.officialPosition ||
+        committed.department_id !== (v.departmentId || null) ||
+        committed.mime_type !== v.mimeType ||
+        committed.file_size_bytes !== v.fileSizeBytes
+      ) {
+        return fail(error?.message ?? 'Could not register the signature profile.');
+      }
+      profileId = committed.id;
+    }
 
     revalidatePath('/settings/signatures');
     revalidatePath('/settings/documents/verifications');
-    return succeed(data.id);
+    return succeed(profileId);
   } catch (error) {
     return toFailure(error, 'Could not register your signature profile.');
+  }
+}
+
+export async function cleanupUnregisteredSignatureUploadAction(
+  operationId: string,
+): Promise<ActionResult> {
+  try {
+    const caller = await requireUser();
+    const admin = createAdminClient();
+    const operation = await getDmsStorageOperation(admin, operationId, caller.id);
+    if (
+      !operation ||
+      operation.bucket_id !== 'signatures' ||
+      operation.operation_type !== 'signature_profile' ||
+      !isSignatureUploadPath(
+        caller.id,
+        operationId,
+        operation.attempt_id,
+        operation.storage_path,
+      )
+    ) {
+      return fail('The signature image path is invalid for this account.');
+    }
+
+    const cleanup = await claimAndRunDmsStorageCleanup(admin, operationId, caller.id);
+    if (cleanup.state === 'referenced') {
+      return { ok: true, data: { state: 'referenced' } };
+    }
+    if (cleanup.state === 'in_progress') {
+      return {
+        ok: false,
+        data: { operationId, state: 'in_progress' },
+        error: { message: cleanup.error ?? 'Cleanup could not be confirmed.' },
+      };
+    }
+    return { ok: true, data: { state: 'removed' } };
+  } catch (error) {
+    return toFailure(error, 'Could not safely clean up the uploaded signature image.');
   }
 }
 
@@ -1190,27 +1751,20 @@ export async function verifySignatureProfileAction(
     if (!parsed.ok) return parsed.result;
 
     const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('staff_signature_profiles')
-      .update({
-        verification_status: parsed.value.status,
-        verification_notes: parsed.value.notes || null,
-        verified_by: caller.id,
-        verified_at: new Date().toISOString(),
-        is_active: parsed.value.status === 'verified',
-        revoked_at: null,
-        revoked_by: null,
-        revocation_reason: null,
-      })
-      .eq('id', profileId)
-      .select('id, profile_id')
-      .single();
-    if (error) return fail(error.code === 'PGRST116' ? 'That signature profile no longer exists.' : error.message);
+    const { data, error } = await supabase.rpc('verify_signature_profile_version', {
+      p_profile_id: profileId,
+      p_status: parsed.value.status,
+      p_notes: parsed.value.notes || null,
+      p_verifier_id: caller.id,
+    });
+    if (error) return fail(error.message);
+    const row = Array.isArray(data) ? data[0] : null;
+    if (!row) return fail('That signature profile no longer exists.');
 
     const admin = createAdminClient();
     await notifyUsers(
       admin,
-      [data.profile_id],
+      [row.profile_id],
       'Signature profile',
       parsed.value.status === 'verified'
         ? 'Your signature profile has been verified and activated.'
@@ -1220,7 +1774,7 @@ export async function verifySignatureProfileAction(
 
     revalidatePath('/settings/signatures');
     revalidatePath('/settings/documents/verifications');
-    return succeed(data.id);
+    return succeed(row.id);
   } catch (error) {
     return toFailure(error, 'Could not update the signature profile.');
   }
@@ -1274,7 +1828,7 @@ export async function getSignatureProfileUrlAction(profileId: string): Promise<D
     const { data: profile, error } = await supabase
       .from('staff_signature_profiles')
       .select('signature_path')
-      .eq('profile_id', profileId)
+      .eq('id', profileId)
       .maybeSingle();
     if (error || !profile) {
       return { ok: false, error: { message: 'No signature profile found or not accessible.' } };
@@ -1298,7 +1852,10 @@ export async function getSignatureProfileUrlAction(profileId: string): Promise<D
 /* Document templates                                                  */
 /* ------------------------------------------------------------------ */
 
-export async function createTemplateAction(input: unknown): Promise<ActionResult> {
+export async function createTemplateAction(
+  input: unknown,
+  operationId?: string,
+): Promise<ActionResult> {
   try {
     const caller = await requirePermission('documents.configure');
     const parsed = validate(documentTemplateSchema, input);
@@ -1310,6 +1867,68 @@ export async function createTemplateAction(input: unknown): Promise<ActionResult
     }
 
     const supabase = await createClient();
+    const admin = v.storagePath ? createAdminClient() : null;
+    if (v.storagePath) {
+      if (!operationId || !z.string().uuid().safeParse(operationId).success || !admin) {
+        return fail('The template upload operation is invalid.');
+      }
+      const operation = await getDmsStorageOperation(admin, operationId, caller.id);
+      if (
+        !operation ||
+        operation.operation_type !== 'document_template' ||
+        operation.bucket_id !== 'documents' ||
+        operation.storage_path !== v.storagePath ||
+        operation.document_id !== null ||
+        !matchesOperationMetadata(operation.metadata, {
+          fileName: v.fileName,
+          mimeType: v.mimeType,
+          fileSizeBytes: v.fileSizeBytes,
+          name: v.name,
+          categoryId: v.categoryId,
+          departmentId: v.departmentId || null,
+          titleTemplate: v.titleTemplate || null,
+          description: v.description || null,
+        })
+      ) {
+        return fail('The upload operation does not match this template file.');
+      }
+      const { data: existing, error: existingError } = await admin
+        .from('document_templates')
+        .select('id, name, category_id, department_id, title_template, description, file_name, mime_type, file_size_bytes, created_by')
+        .eq('storage_path', v.storagePath)
+        .maybeSingle();
+      if (existingError) return fail(existingError.message);
+      if (existing) {
+        if (
+          existing.created_by !== caller.id ||
+          existing.name !== v.name ||
+          existing.category_id !== v.categoryId ||
+          existing.department_id !== (v.departmentId || null) ||
+          existing.title_template !== (v.titleTemplate || null) ||
+          existing.description !== (v.description || null) ||
+          existing.file_name !== v.fileName ||
+          existing.mime_type !== v.mimeType ||
+          existing.file_size_bytes !== v.fileSizeBytes
+        ) {
+          return fail('This template file is already registered with different template details.');
+        }
+        return succeed(existing.id);
+      }
+      if (operation.state !== 'uploaded') {
+        try {
+          await confirmDmsStorageUpload(admin, operationId, caller.id);
+        } catch (error) {
+          return toFailure(error, 'The template file upload could not be confirmed.');
+        }
+      }
+      const { data: storedFile, error: storedFileError } = await admin.storage
+        .from('documents')
+        .download(v.storagePath);
+      if (storedFileError || !storedFile || storedFile.size !== v.fileSizeBytes) {
+        return fail('The uploaded template file could not be verified in Storage.');
+      }
+    }
+
     const { data, error } = await supabase
       .from('document_templates')
       .insert({
@@ -1372,11 +1991,19 @@ const fromTemplateSchema = z.object({
 export async function createDocumentFromTemplateAction(
   templateId: string,
   input: unknown,
+  operationId: string,
+  uploadOperationId?: string,
 ): Promise<ActionResult> {
   try {
     const caller = await requirePermission('documents.create');
     const parsed = validate(fromTemplateSchema, input ?? {});
     if (!parsed.ok) return parsed.result;
+    if (!z.string().uuid().safeParse(operationId).success) {
+      return fail('The document creation operation is invalid.');
+    }
+    if (uploadOperationId && !z.string().uuid().safeParse(uploadOperationId).success) {
+      return fail('The template-copy upload attempt is invalid.');
+    }
 
     const supabase = await createClient();
     const { data: template, error: templateError } = await supabase
@@ -1400,57 +2027,152 @@ export async function createDocumentFromTemplateAction(
     const title =
       parsed.value.title || template.title_template || template.name;
 
-    const { data: doc, error: docError } = await supabase
-      .from('documents')
-      .insert({
-        title,
-        category_id: template.category_id,
-        source: 'internal',
-        department_id: template.department_id,
-        author_id: caller.id,
-      })
-      .select('id')
-      .single();
-    if (docError) return fail(docError.message);
-
-    if (template.storage_path && template.mime_type && template.file_size_bytes) {
-      const { data: file, error: downloadError } = await admin.storage
+    const hasTemplateFile =
+      template.storage_path !== null ||
+      template.mime_type !== null ||
+      template.file_size_bytes !== null;
+    let templateFile: Blob | null = null;
+    if (hasTemplateFile) {
+      if (!template.storage_path || !template.mime_type || template.file_size_bytes === null) {
+        return fail('The template starter file is not configured correctly. Ask an administrator to repair the template.');
+      }
+      const { data, error } = await admin.storage
         .from('documents')
         .download(template.storage_path);
-      if (!downloadError && file) {
-        const bytes = await file.arrayBuffer();
-        const safeName = (template.file_name ?? 'template.pdf').replace(/[^\w.\-]+/g, '_');
-        const storagePath = `${doc.id}/${randomUUID()}-${safeName}`;
+      if (error || !data) {
+        return fail('The template starter file could not be read from storage; no document was created.');
+      }
+      if (data.size !== template.file_size_bytes) {
+        return fail('The template starter file size does not match its registered details; no document was created.');
+      }
+      templateFile = data;
+    }
+
+    const { data: docId, error: docError } = await admin.rpc('create_dms_document_request', {
+      p_operation_id: operationId,
+      p_owner_id: caller.id,
+      p_request_fingerprint: fingerprintRequest({
+        kind: 'template',
+        templateId,
+        title: parsed.value.title || '',
+      }),
+      p_template_id: templateId,
+      p_title: title,
+      p_profile_id: null,
+    });
+    if (docError || typeof docId !== 'string') {
+      return fail(docError?.message ?? 'Could not create the document draft.');
+    }
+
+    if (templateFile && template.mime_type) {
+      const safeName = (template.file_name ?? 'template.pdf').replace(/[^\w.\-]+/g, '_');
+      const fileUploadOperationId = uploadOperationId ?? operationId;
+      const fileName = template.file_name ?? safeName;
+      const registrationInputBase = {
+        fileName: template.file_name ?? safeName,
+        mimeType: template.mime_type,
+        fileSizeBytes: templateFile.size,
+      };
+      const operation = await reserveDmsStorageOperation(admin, {
+        operationId: fileUploadOperationId,
+        ownerId: caller.id,
+        operationType: 'template_copy',
+        bucket: 'documents',
+        fileName,
+        documentId: docId,
+        metadata: {
+          fileName: registrationInputBase.fileName,
+          mimeType: registrationInputBase.mimeType,
+          fileSizeBytes: registrationInputBase.fileSizeBytes,
+          templateId,
+        },
+      });
+      const registrationInput = {
+        ...registrationInputBase,
+        storagePath: operation.storage_path,
+      };
+      if (operation.can_upload) {
         const { error: uploadError } = await admin.storage
           .from('documents')
-          .upload(storagePath, new Uint8Array(bytes), { contentType: template.mime_type });
-        if (!uploadError) {
-          const { data: version } = await supabase
-            .from('document_versions')
-            .insert({
-              document_id: doc.id,
-              version: 1,
-              storage_path: storagePath,
-              file_name: template.file_name ?? safeName,
-              mime_type: template.mime_type,
-              file_size_bytes: template.file_size_bytes,
-              sha256: sha256Hex(bytes),
-              uploaded_by: caller.id,
-            })
-            .select('id')
-            .single();
-          if (version) {
-            await supabase
-              .from('documents')
-              .update({ current_version_id: version.id })
-              .eq('id', doc.id);
+          .upload(
+          registrationInput.storagePath,
+            new Uint8Array(await templateFile.arrayBuffer()),
+            { contentType: template.mime_type },
+          );
+        if (uploadError) {
+          const { data: existingCopy } = await admin.storage
+            .from('documents')
+            .download(registrationInput.storagePath);
+          const sourceHash = sha256Hex(await templateFile.arrayBuffer());
+          const existingHash = existingCopy
+            ? sha256Hex(await existingCopy.arrayBuffer())
+            : null;
+          if (!existingHash || existingHash !== sourceHash) {
+            await markDmsStorageOperation(admin, fileUploadOperationId, caller.id, 'uncertain', uploadError.message);
+            return {
+              ok: false,
+              data: { id: docId, operationId: fileUploadOperationId },
+              error: {
+                message: `The draft exists, but the template copy outcome is uncertain: ${uploadError.message}. The attempt was retained and will not be reused.`,
+              },
+            };
           }
         }
+        await markDmsStorageOperation(admin, fileUploadOperationId, caller.id, 'uploaded');
+      }
+
+      const registration = await registerDocumentVersionAction(
+        docId,
+        registrationInput,
+        fileUploadOperationId,
+      );
+      if (!registration.ok) {
+        const cleanup = await cleanupUnregisteredDocumentUploadAction(fileUploadOperationId);
+        if (!cleanup.ok || cleanup.data?.state === 'in_progress') {
+          const currentOperation = await getDmsStorageOperation(
+            admin,
+            fileUploadOperationId,
+            caller.id,
+          );
+          return {
+            ok: false,
+            data: {
+              id: docId,
+              operationId: fileUploadOperationId,
+              newAttemptRequired: currentOperation?.state === 'upload_uncertain',
+            },
+            error: {
+              message: `${registration.error?.message ?? 'Version registration failed.'} Cleanup remains pending: ${cleanup.error?.message ?? 'retry this operation safely.'}`,
+            },
+          };
+        }
+        if (cleanup.data?.state === 'referenced') {
+          const retry = await registerDocumentVersionAction(
+            docId,
+            registrationInput,
+            fileUploadOperationId,
+          );
+          if (retry.ok) {
+            revalidatePath('/documents');
+            return succeed(docId);
+          }
+        }
+        return {
+          ok: false,
+          data: {
+            id: docId,
+            operationId: fileUploadOperationId,
+            newAttemptRequired: cleanup.data?.state === 'removed',
+          },
+          error: {
+            message: `${registration.error?.message ?? 'Version registration failed.'} The draft remains available; retry with the same operation.`,
+          },
+        };
       }
     }
 
     revalidatePath('/documents');
-    return succeed(doc.id);
+    return succeed(docId);
   } catch (error) {
     return toFailure(error, 'Could not create the document from the template.');
   }
@@ -1463,15 +2185,15 @@ export async function createDocumentFromTemplateAction(
 export async function registerAttachmentAction(
   documentId: string,
   input: unknown,
+  operationId: string,
 ): Promise<ActionResult> {
   try {
     const caller = await requireUser();
     const parsed = validate(documentAttachmentSchema, input);
     if (!parsed.ok) return parsed.result;
     const v = parsed.value;
-
-    if (!v.storagePath.startsWith(`${documentId}/`)) {
-      return fail('The uploaded file does not belong to this document.');
+    if (!z.string().uuid().safeParse(operationId).success) {
+      return fail('The attachment upload operation is invalid.');
     }
 
     const supabase = await createClient();
@@ -1483,6 +2205,82 @@ export async function registerAttachmentAction(
     if (docError) return fail('That document no longer exists or is not accessible.');
     if (doc.author_id !== caller.id && !hasPermission(caller.profile, 'documents.configure')) {
       return fail('Only the author or an administrator can add attachments to this document.');
+    }
+
+    const admin = createAdminClient();
+    const operation = await getDmsStorageOperation(admin, operationId, caller.id);
+    if (
+      !operation ||
+      operation.operation_type !== 'document_attachment' ||
+      operation.bucket_id !== 'documents' ||
+      operation.storage_path !== v.storagePath ||
+      !isDocumentUploadPath(
+        documentId,
+        caller.id,
+        operationId,
+        operation.attempt_id,
+        v.storagePath,
+      ) ||
+      operation.document_id !== documentId ||
+      !matchesOperationMetadata(operation.metadata, {
+        fileName: v.fileName,
+        mimeType: v.mimeType,
+        fileSizeBytes: v.fileSizeBytes,
+      })
+    ) {
+      return fail('The upload operation does not match this document attachment.');
+    }
+
+    const { data: imageOrVersion, error: versionError } = await admin
+      .from('document_versions')
+      .select('id')
+      .eq('storage_path', v.storagePath)
+      .maybeSingle();
+    if (versionError) return fail(versionError.message);
+    if (imageOrVersion) return fail('This storage object is already registered as a document version.');
+
+    const { data: template, error: templateError } = await admin
+      .from('document_templates')
+      .select('id')
+      .eq('storage_path', v.storagePath)
+      .maybeSingle();
+    if (templateError) return fail(templateError.message);
+    if (template) return fail('This storage object is already used by a document template.');
+
+    const { data: storedFile, error: storedFileError } = await admin.storage
+      .from('documents')
+      .download(v.storagePath);
+    if (storedFileError || !storedFile) {
+      return fail('The uploaded attachment could not be read back from storage.');
+    }
+    if (storedFile.size !== v.fileSizeBytes) {
+      return fail('The uploaded attachment size does not match the registered file details.');
+    }
+
+    const { data: existingAttachment, error: existingError } = await admin
+      .from('document_attachments')
+      .select('id, document_id, file_name, mime_type, file_size_bytes')
+      .eq('storage_path', v.storagePath)
+      .maybeSingle();
+    if (existingError) return fail(existingError.message);
+    if (existingAttachment) {
+      if (
+        existingAttachment.document_id !== documentId ||
+        existingAttachment.file_name !== v.fileName ||
+        existingAttachment.mime_type !== v.mimeType ||
+        existingAttachment.file_size_bytes !== v.fileSizeBytes
+      ) {
+        return fail('This storage object is already registered with different attachment details.');
+      }
+      return succeed(existingAttachment.id);
+    }
+
+    if (operation.state !== 'uploaded') {
+      try {
+        await confirmDmsStorageUpload(admin, operationId, caller.id);
+      } catch (error) {
+        return toFailure(error, 'The uploaded attachment could not be confirmed.');
+      }
     }
 
     const { data, error } = await supabase
@@ -1497,7 +2295,25 @@ export async function registerAttachmentAction(
       })
       .select('id')
       .single();
-    if (error) return fail(error.message);
+    if (error) {
+      const { data: racedAttachment, error: racedError } = await admin
+        .from('document_attachments')
+        .select('id, document_id, file_name, mime_type, file_size_bytes')
+        .eq('storage_path', v.storagePath)
+        .maybeSingle();
+      if (racedError) return fail(racedError.message);
+      if (
+        !racedAttachment ||
+        racedAttachment.document_id !== documentId ||
+        racedAttachment.file_name !== v.fileName ||
+        racedAttachment.mime_type !== v.mimeType ||
+        racedAttachment.file_size_bytes !== v.fileSizeBytes
+      ) {
+        return fail(error.message);
+      }
+      revalidatePath(`/documents/${documentId}`);
+      return succeed(racedAttachment.id);
+    }
 
     revalidatePath(`/documents/${documentId}`);
     return succeed(data.id);

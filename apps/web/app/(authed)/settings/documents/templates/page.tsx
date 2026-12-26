@@ -47,6 +47,7 @@ export default async function TemplatesPage() {
         </CardHeader>
         <CardContent>
           <TemplatesManager
+            userId={user.id}
             templates={(templates ?? []) as DocumentTemplate[]}
             categories={(categories ?? []) as DocumentCategoryRecord[]}
             departments={departments ?? []}
