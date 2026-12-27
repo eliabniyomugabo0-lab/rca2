@@ -12,6 +12,7 @@ import {
   ScrollText,
   Search,
   Settings as SettingsIcon,
+  Signature,
   ShieldAlert,
   ShieldCheck,
   TriangleAlert,
@@ -257,6 +258,7 @@ export default async function SettingsPage({
   const configLinks = [
     { label: 'General Settings', href: '/settings?tab=profile', icon: SettingsIcon },
     { label: 'Notification Settings', href: '/settings/notifications', icon: Bell },
+    { label: 'My signature', href: '/settings/signatures', icon: Signature },
     { label: 'Appearance', href: '/settings?tab=profile', icon: Eye },
     { label: 'Audit Logs', href: '/settings/audit', icon: FileText },
   ];
@@ -274,10 +276,16 @@ export default async function SettingsPage({
             <p className="text-sm text-muted-foreground">Manage system settings, roles, permissions and security</p>
           </div>
         </div>
-        <ButtonLink href="#settings-sections" variant="outline">
-          <SettingsIcon className="h-4 w-4" aria-hidden />
-          System Settings
-        </ButtonLink>
+        <div className="flex flex-wrap items-center gap-2">
+          <ButtonLink href="/settings/signatures" variant="outline">
+            <Signature className="h-4 w-4" aria-hidden />
+            My signature
+          </ButtonLink>
+          <ButtonLink href="#settings-sections" variant="outline">
+            <SettingsIcon className="h-4 w-4" aria-hidden />
+            System Settings
+          </ButtonLink>
+        </div>
       </div>
 
       {canManageRoles && (

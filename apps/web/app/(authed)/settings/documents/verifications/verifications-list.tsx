@@ -4,6 +4,7 @@ import { Eye } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatRelativeTime } from '@rca/shared';
@@ -33,6 +34,7 @@ export function VerificationsList({
   const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
 
   const act = async (id: string, fn: () => Promise<{ ok: boolean; error?: { message: string } }>) => {
     setBusyId(id);
@@ -46,14 +48,15 @@ export function VerificationsList({
     router.refresh();
   };
 
-  const preview = async (profileId: string) => {
+  const preview = async (profileId: string, title: string) => {
     setError(null);
     const result = await getSignatureProfileUrlAction(profileId);
     if (!result.ok || !result.data?.url) {
       setError(result.error?.message ?? 'Could not open the signature image.');
       return;
     }
-    window.open(result.data.url, '_blank', 'noopener,noreferrer');
+    // Inline preview inside the app (no new tab).
+    setPreviewImage({ url: result.data.url, title });
   };
 
   const renderRow = (row: VerificationRow, mode: 'pending' | 'verified') => (
@@ -74,7 +77,7 @@ export function VerificationsList({
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={() => void preview(row.id)}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => void preview(row.id, row.display_name)}>
           <Eye className="h-4 w-4" aria-hidden /> Preview
         </Button>
         {mode === 'pending' && (
@@ -149,6 +152,27 @@ export function VerificationsList({
 
   return (
     <div className="space-y-6">
+      <Dialog
+        open={previewImage !== null}
+        onClose={() => setPreviewImage(null)}
+        title={previewImage?.title ?? 'Signature preview'}
+        className="sm:max-w-lg"
+        footer={
+          <span className="text-xs text-muted-foreground">
+            Signed link expires in 60 seconds — reopen to refresh.
+          </span>
+        }
+      >
+        {previewImage ? (
+          // Signed URL from our own Supabase Storage bucket.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={previewImage.url}
+            alt={previewImage.title}
+            className="max-h-[60vh] w-full rounded-md border border-border bg-white object-contain p-4"
+          />
+        ) : null}
+      </Dialog>
       {error && (
         <p role="alert" className="rounded-md border border-destructive-border bg-destructive-bg px-3 py-2 text-sm text-destructive">
           {error}

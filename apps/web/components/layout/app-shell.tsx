@@ -8,6 +8,7 @@ import type { PermissionCode } from '@rca/shared';
 import { SidebarNav } from './sidebar';
 import { Topbar } from './topbar';
 import { NotificationRealtimeListener } from './notification-realtime-listener';
+import { RealtimeRefreshListener } from './realtime-refresh-listener';
 import type { Profile } from '@rca/types';
 
 /**
@@ -52,6 +53,7 @@ export function AppShell({
   return (
     <div className="min-h-screen bg-surface-raised">
       <NotificationRealtimeListener userId={profile.id} />
+      <RealtimeRefreshListener />
       {/* Desktop sidebar (collapsible via the top-bar hamburger) */}
       <aside
         className={cn(

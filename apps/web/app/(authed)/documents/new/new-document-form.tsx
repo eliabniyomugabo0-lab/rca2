@@ -24,7 +24,14 @@ import type { z } from 'zod';
 import { fileFingerprint } from '@/lib/upload-operation-persistence';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
-const ALLOWED_MIME = ['application/pdf', 'image/jpeg', 'image/png'];
+const ALLOWED_MIME = [
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+];
 
 export function NewDocumentForm({
   userId,
@@ -441,11 +448,16 @@ export function NewDocumentForm({
             ))}
           </Select>
         </Field>
-        <Field id="docFile" label="File (PDF, JPG or PNG — max 10 MB)" required>
+        <Field
+          id="docFile"
+          label="File (PDF, JPG, PNG, Word, Excel or PowerPoint — max 10 MB)"
+          hint="Word/Excel/PowerPoint files preview inline in the app — no Microsoft Office needed. Signing still requires converting the final version to PDF."
+          required
+        >
           <Input
             id="docFile"
             type="file"
-            accept="application/pdf,image/jpeg,image/png"
+            accept="application/pdf,image/jpeg,image/png,.docx,.xlsx,.pptx"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
         </Field>

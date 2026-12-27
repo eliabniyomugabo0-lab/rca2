@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/label';
 import { Input, Select } from '@/components/ui/input';
@@ -18,6 +19,21 @@ import {
   markDmsStorageUploadAction,
   registerSignatureProfileAction,
 } from '../../documents/actions';
+
+/**
+ * Client-side enrolment schema. The full signatureProfileSchema also requires
+ * signaturePath/fileName, but those are derived from the upload operation at
+ * register time (server re-validates with the full schema) — requiring them
+ * here made submit fail validation silently on hidden fields.
+ */
+const enrolmentFormSchema = signatureProfileSchema.pick({
+  displayName: true,
+  officialPosition: true,
+  departmentId: true,
+  mimeType: true,
+  fileSizeBytes: true,
+});
+type EnrolmentFormValues = z.infer<typeof enrolmentFormSchema>;
 
 export function SignatureEnrolForm({
   userId,
@@ -36,18 +52,16 @@ export function SignatureEnrolForm({
   const [file, setFile] = useState<File | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [pendingUpload, setPendingUpload] = useState<
-    (UploadSession & { file?: File; fileFingerprint: string; values: SignatureProfileInput }) | null
+    (UploadSession & { file?: File; fileFingerprint: string; values: EnrolmentFormValues }) | null
   >(null);
   const recoveryKey = `rca:dms:signature:${userId}`;
 
-  const form = useForm<SignatureProfileInput>({
-    resolver: zodResolver(signatureProfileSchema),
+  const form = useForm<EnrolmentFormValues>({
+    resolver: zodResolver(enrolmentFormSchema),
     defaultValues: {
       displayName: defaultDisplayName,
       officialPosition: defaultPosition,
       departmentId: '',
-      signaturePath: '',
-      fileName: '',
       mimeType: 'image/png',
       fileSizeBytes: 1,
     },
@@ -59,7 +73,7 @@ export function SignatureEnrolForm({
     try {
       const saved = JSON.parse(raw) as UploadSession & {
         fileFingerprint: string;
-        values: SignatureProfileInput;
+        values: EnrolmentFormValues;
       };
       setPendingUpload(saved);
       form.reset(saved.values);
@@ -68,7 +82,7 @@ export function SignatureEnrolForm({
     }
   }, [form, recoveryKey]);
 
-  const onSubmit = async (values: SignatureProfileInput) => {
+  const onSubmit = async (values: EnrolmentFormValues) => {
     setServerError(null);
     setWarning(null);
     const pendingSession = pendingUpload?.nextAttemptRequired
@@ -117,7 +131,9 @@ export function SignatureEnrolForm({
     };
     window.localStorage.setItem(recoveryKey, JSON.stringify(persistedSession));
     setPendingUpload({ ...persistedSession, file: selectedFile });
-    const result = await runUploadRecovery({
+    let result: Awaited<ReturnType<typeof runUploadRecovery>>;
+    try {
+      result = await runUploadRecovery({
       session,
       resumeAt: pendingSession?.retryAt,
       prepareUpload: async (currentSession) => {
@@ -183,7 +199,13 @@ export function SignatureEnrolForm({
         }, currentSession.operationId),
       cleanup: (currentSession) =>
         cleanupUnregisteredSignatureUploadAction(currentSession.operationId),
-    });
+      });
+    } catch (error) {
+      // Never fail silently: surface the failure (pending session is already
+      // persisted above, so retry/cleanup remain available).
+      setServerError(error instanceof Error ? error.message : 'Signature enrollment failed. Please try again.');
+      return;
+    }
     if (!result.ok) {
       setPendingUpload({
         ...session,
@@ -219,7 +241,7 @@ export function SignatureEnrolForm({
     window.localStorage.removeItem(recoveryKey);
     setFile(null);
     setWarning(result.warning ?? null);
-    form.reset({ ...values, signaturePath: '', fileName: '' });
+    form.reset(values);
     router.refresh();
   };
 

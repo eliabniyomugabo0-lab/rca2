@@ -1028,11 +1028,16 @@ export async function signDocumentAction(stepId: string): Promise<ActionResult> 
       placement === 'first_bottom_right' ? pages[0] : pages[pages.length - 1];
     if (!stampPage) return fail('The document has no pages to sign.');
     const { width } = stampPage.getSize();
-    const imgW = 150;
-    const imgH = (signatureImage.height / signatureImage.width) * imgW;
+    // Anchor the whole stamp block in the bottom margin so it does not cover
+    // body text: attestation lines sit at the very bottom (first line 54pt
+    // from the edge), the signature image directly above them, size-capped
+    // in both dimensions regardless of the source image's aspect ratio.
+    const scale = Math.min(120 / signatureImage.width, 42 / signatureImage.height);
+    const imgW = signatureImage.width * scale;
+    const imgH = signatureImage.height * scale;
     const x = placement === 'last_bottom_left' ? 36 : width - imgW - 36;
-    const y = 64;
-    stampPage.drawImage(signatureImage, { x, y: y + 34, width: imgW, height: imgH });
+    const linesTopY = 54;
+    stampPage.drawImage(signatureImage, { x, y: linesTopY + 8, width: imgW, height: imgH });
     const lines = [
       sigProfile.display_name,
       sigProfile.official_position,
@@ -1042,11 +1047,11 @@ export async function signDocumentAction(stepId: string): Promise<ActionResult> 
     lines.forEach((line, i) => {
       stampPage.drawText(line, {
         x,
-        y: y + 22 - i * 11,
+        y: linesTopY - i * 11,
         size: 8,
         font,
         color: rgb(0.09, 0.13, 0.27),
-        maxWidth: imgW + 40,
+        maxWidth: 190,
       });
     });
     const stampedBytes = await pdf.save();
@@ -1315,15 +1320,20 @@ export async function getDocumentVersionUrlAction(versionId: string): Promise<Do
     const supabase = await createClient();
     const { data: version, error } = await supabase
       .from('document_versions')
-      .select('storage_path')
+      .select('storage_path, mime_type')
       .eq('id', versionId)
       .single();
     if (error || !version) {
       return { ok: false, error: { message: 'That version no longer exists or is not accessible.' } };
     }
+    // Office files are rendered by an external embedded viewer that fetches
+    // the URL server-to-server, so they need a longer-lived signed link.
+    const ttlSeconds = version.mime_type.startsWith('application/vnd.openxmlformats-officedocument.')
+      ? 600
+      : 60;
     const { data, error: urlError } = await supabase.storage
       .from('documents')
-      .createSignedUrl(version.storage_path, 60);
+      .createSignedUrl(version.storage_path, ttlSeconds);
     if (urlError || !data?.signedUrl) {
       return { ok: false, error: { message: 'Could not open the document. Please try again.' } };
     }
@@ -2383,15 +2393,18 @@ export async function getAttachmentUrlAction(id: string): Promise<DocumentUrlRes
     const supabase = await createClient();
     const { data: attachment, error } = await supabase
       .from('document_attachments')
-      .select('storage_path')
+      .select('storage_path, mime_type')
       .eq('id', id)
       .single();
     if (error || !attachment) {
       return { ok: false, error: { message: 'That attachment no longer exists or is not accessible.' } };
     }
+    const ttlSeconds = attachment.mime_type.startsWith('application/vnd.openxmlformats-officedocument.')
+      ? 600
+      : 60;
     const { data, error: urlError } = await supabase.storage
       .from('documents')
-      .createSignedUrl(attachment.storage_path, 60);
+      .createSignedUrl(attachment.storage_path, ttlSeconds);
     if (urlError || !data?.signedUrl) {
       return { ok: false, error: { message: 'Could not open the attachment. Please try again.' } };
     }

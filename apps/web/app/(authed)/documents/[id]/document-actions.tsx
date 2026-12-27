@@ -2,7 +2,9 @@
 
 import {
   CheckCircle2,
+  Download,
   Eye,
+  ExternalLink,
   FileWarning,
   Lock,
   Paperclip,
@@ -16,7 +18,7 @@ import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ConfirmDialog } from '@/components/ui/dialog';
+import { ConfirmDialog, Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { formatRelativeTime } from '@rca/shared';
@@ -92,6 +94,7 @@ export function DocumentActions({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
+  const [preview, setPreview] = useState<{ url: string; title: string; mime: string } | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [showRevokeForm, setShowRevokeForm] = useState(false);
   const [attFile, setAttFile] = useState<File | null>(null);
@@ -127,14 +130,15 @@ export function DocumentActions({
     return true;
   };
 
-  const onView = async (versionId: string) => {
+  const onView = async (version: DocumentVersion) => {
     setError(null);
-    const result = await getDocumentVersionUrlAction(versionId);
+    const result = await getDocumentVersionUrlAction(version.id);
     if (!result.ok || !result.data?.url) {
       setError(result.error?.message ?? 'Could not open the document.');
       return;
     }
-    window.open(result.data.url, '_blank', 'noopener,noreferrer');
+    // Inline preview inside the app (no new tab).
+    setPreview({ url: result.data.url, title: version.file_name, mime: version.mime_type });
   };
 
   const onConfirm = async () => {
@@ -178,8 +182,17 @@ export function DocumentActions({
       setError('Choose a file to attach.');
       return;
     }
-    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(selectedFile.type)) {
-      setError('Attachments must be PDF, JPG or PNG files.');
+    if (
+      ![
+        'application/pdf',
+        'image/jpeg',
+        'image/png',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      ].includes(selectedFile.type)
+    ) {
+      setError('Attachments must be PDF, JPG, PNG, Word, Excel or PowerPoint files.');
       return;
     }
     if (selectedFile.size > 10 * 1024 * 1024) {
@@ -313,14 +326,15 @@ export function DocumentActions({
     }
   };
 
-  const onViewAttachment = async (id: string) => {
+  const onViewAttachment = async (attachment: DocumentAttachment) => {
     setError(null);
-    const result = await getAttachmentUrlAction(id);
+    const result = await getAttachmentUrlAction(attachment.id);
     if (!result.ok || !result.data?.url) {
       setError(result.error?.message ?? 'Could not open the attachment.');
       return;
     }
-    window.open(result.data.url, '_blank', 'noopener,noreferrer');
+    // Inline preview inside the app (no new tab).
+    setPreview({ url: result.data.url, title: attachment.file_name, mime: attachment.mime_type });
   };
 
   const stepStatusBadge = (step: EnrichedStep) => {
@@ -417,11 +431,11 @@ export function DocumentActions({
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button type="button" variant="outline" onClick={() => void onView(currentVersion.id)}>
+            <Button type="button" variant="outline" onClick={() => void onView(currentVersion)}>
               <Eye className="h-4 w-4" aria-hidden /> Preview current version
             </Button>
             <p className="mt-2 text-xs text-muted-foreground">
-              Opens through a short-lived signed link. The exact bytes shown are the version in force.
+              Opens inline in the app through a short-lived signed link. The exact bytes shown are the version in force.
             </p>
           </CardContent>
         </Card>
@@ -569,7 +583,7 @@ export function DocumentActions({
                     </span>
                   </span>
                   <span className="flex gap-1">
-                    <Button type="button" variant="ghost" size="sm" onClick={() => void onViewAttachment(attachment.id)}>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => void onViewAttachment(attachment)}>
                       <Eye className="h-4 w-4" aria-hidden /> View
                     </Button>
                     {canUploadAttachments && (
@@ -590,11 +604,11 @@ export function DocumentActions({
           )}
           {canUploadAttachments && (
             <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
-              <Field id="attFileInput" label="Add attachment (PDF/JPG/PNG ≤10 MB)">
+              <Field id="attFileInput" label="Add attachment (PDF/JPG/PNG/Word/Excel/PowerPoint ≤10 MB)">
                 <Input
                   id="attFileInput"
                   type="file"
-                  accept="application/pdf,image/jpeg,image/png"
+                  accept="application/pdf,image/jpeg,image/png,.docx,.xlsx,.pptx"
                   onChange={(e) => setAttFile(e.target.files?.[0] ?? null)}
                 />
               </Field>
@@ -652,7 +666,7 @@ export function DocumentActions({
                     v{version.version} · {version.file_name}
                     {version.id === currentVersion?.id ? ' (current)' : ''}
                   </span>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => void onView(version.id)}>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => void onView(version)}>
                     <Eye className="h-4 w-4" aria-hidden /> View
                   </Button>
                 </li>
@@ -674,6 +688,80 @@ export function DocumentActions({
           </CardContent>
         </Card>
       </div>
+
+      <Dialog
+        open={preview !== null}
+        onClose={() => setPreview(null)}
+        title={preview?.title ?? 'Preview'}
+        className="sm:max-w-5xl"
+        footer={
+          <>
+            <span className="mr-auto text-xs text-muted-foreground">
+              {preview?.mime.startsWith('application/vnd.openxmlformats-officedocument.')
+                ? 'Office preview link expires in 10 minutes — reopen to refresh.'
+                : 'Signed link expires in 60 seconds — reopen to refresh.'}
+            </span>
+            {preview ? (
+              <a
+                href={preview.url}
+                target="_blank"
+                rel="noreferrer"
+                className="focus-ring inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-raised"
+              >
+                <Download className="h-4 w-4" aria-hidden />
+                Open original
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+              </a>
+            ) : null}
+            <Button type="button" variant="outline" onClick={() => setPreview(null)}>
+              Close
+            </Button>
+          </>
+        }
+      >
+        {preview ? (
+          preview.mime === 'application/pdf' ? (
+            <iframe
+              title={preview.title}
+              src={preview.url}
+              className="h-[70vh] w-full rounded-md border border-border bg-white"
+            />
+          ) : preview.mime.startsWith('application/vnd.openxmlformats-officedocument.') ? (
+            // Word/Excel/PowerPoint: render via Google's embedded viewer so
+            // users without Microsoft Office installed can still preview
+            // inside RCA. The signed URL is fetched server-to-server by the
+            // viewer (URL actions mint a longer-lived link for Office files).
+            <iframe
+              title={preview.title}
+              src={`https://docs.google.com/viewer?url=${encodeURIComponent(preview.url)}&embedded=true`}
+              className="h-[70vh] w-full rounded-md border border-border bg-white"
+            />
+          ) : preview.mime.startsWith('image/') ? (
+            // Signed URL from our own Supabase Storage bucket.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={preview.url}
+              alt={preview.title}
+              className="max-h-[70vh] w-full rounded-md border border-border object-contain"
+            />
+          ) : (
+            <div className="space-y-2 py-6 text-center">
+              <p className="text-sm text-muted-foreground">
+                Inline preview isn’t available for this file type.
+              </p>
+              <a
+                href={preview.url}
+                target="_blank"
+                rel="noreferrer"
+                className="focus-ring inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+              >
+                <ExternalLink className="h-4 w-4" aria-hidden />
+                Open original file
+              </a>
+            </div>
+          )
+        ) : null}
+      </Dialog>
 
       <ConfirmDialog
         open={confirm !== null}

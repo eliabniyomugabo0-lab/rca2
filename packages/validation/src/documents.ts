@@ -20,7 +20,20 @@ export const signingActionEnum = z.enum([
   'verify',
   'confidential_read',
 ]);
-export const dmsMimeEnum = z.enum(['application/pdf', 'image/jpeg', 'image/png']);
+/**
+ * File types accepted for DMS documents/attachments. Office OpenXML formats
+ * (Word/Excel/PowerPoint) are included so staff without Microsoft Office
+ * installed can still preview them in-app via the embedded viewer; signing
+ * remains PDF-only (enforced in the signing action, not here).
+ */
+export const dmsMimeEnum = z.enum([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
 
 /** Category registry entry (administrator-managed). */
 export const documentCategorySchema = z.object({
